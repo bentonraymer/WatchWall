@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, session, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { isGoogleSignInHost, firefoxUserAgent } = require('../renderer/firefox-ua');
 
 const SESSION_PATH   = path.join(app.getPath('userData'), 'session.json');
 const SESSION_TMP    = path.join(app.getPath('userData'), 'session.tmp.json');
@@ -177,9 +178,41 @@ app.whenReady().then(async () => {
 
   // Belt-and-suspenders: override the User-Agent header on every outgoing HTTP
   // request so the clean UA is used even if a webview's own UA wasn't patched.
+  //
+  // Also add the "Google Chrome" brand to the Sec-CH-UA client-hint headers.
+  // webview-preload.js adds it to navigator.userAgentData on the JS side; if the
+  // headers still list bare "Chromium", the two disagree. Google sign-in (and
+  // some DRM sites) treat that mismatch as an embedded/automated browser and
+  // refuse with "This browser or app may not be secure".
+  const addChromeBrand = (value) => {
+    if (typeof value !== 'string' || value.includes('"Google Chrome"')) return value;
+    const m = value.match(/"Chromium";v="([^"]+)"/);
+    return m ? `${value}, "Google Chrome";v="${m[1]}"` : value;
+  };
+
+  const signInUA = firefoxUserAgent(cleanUA);
+
   session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
-    details.requestHeaders['User-Agent'] = cleanUA;
-    callback({ requestHeaders: details.requestHeaders });
+    const headers = details.requestHeaders;
+    let host = '';
+    try { host = new URL(details.url).hostname; } catch (_) {}
+
+    if (isGoogleSignInHost(host)) {
+      // Google sign-in: look like Firefox, which sends no client hints at all.
+      headers['User-Agent'] = signInUA;
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase().startsWith('sec-ch-ua')) delete headers[key];
+      }
+    } else {
+      headers['User-Agent'] = cleanUA;
+      for (const key of Object.keys(headers)) {
+        const lower = key.toLowerCase();
+        if (lower === 'sec-ch-ua' || lower === 'sec-ch-ua-full-version-list') {
+          headers[key] = addChromeBrand(headers[key]);
+        }
+      }
+    }
+    callback({ requestHeaders: headers });
   });
 
   if (app.dock) app.dock.setIcon(ICON_PATH);

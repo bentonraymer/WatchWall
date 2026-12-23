@@ -130,7 +130,84 @@ body {
   flex: 0 0 auto;
   gap: var(--box-gap);
   padding: var(--box-outer-gap);
+  position: relative; /* anchor for the split-divider overlay */
   /* gridTemplateColumns / gridTemplateRows set by app.js */
+}
+
+/* ── Split Divider ──────────────────────────────────────── */
+/* Drag handle shown between the two panels in sidebar-1 / main-top-1 layouts.
+   Positioned absolutely inside #grid-stage so it sits above box content but
+   below floating dialogs. The hit area is wider than the visual line so it
+   is easy to grab even at gap=0.                                            */
+#split-divider {
+  display: none;
+  position: absolute;
+  z-index: 50;
+}
+
+#split-divider.split-divider--vertical {
+  display: block;
+  top: 0;
+  bottom: 0;
+  width: 20px;
+  cursor: col-resize;
+  transform: translateX(-50%);
+}
+
+#split-divider.split-divider--horizontal {
+  display: block;
+  left: 0;
+  right: 0;
+  height: 20px;
+  cursor: row-resize;
+  transform: translateY(-50%);
+}
+
+/* Visual line — fades in on hover or while dragging */
+#split-divider::before {
+  content: '';
+  position: absolute;
+  background: rgba(255, 255, 255, 0.45);
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 120ms;
+  pointer-events: none;
+}
+
+#split-divider.split-divider--vertical::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+}
+
+#split-divider.split-divider--horizontal::before {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+}
+
+#split-divider:hover::before,
+#split-divider.dragging::before {
+  opacity: 1;
+}
+
+/* ── Split Drag Capture Overlay ─────────────────────────── */
+/* Full-screen transparent layer shown only while dragging the split divider.
+   Sits above webviews (which swallow mouse events in their own process) so
+   fast mouse movements that enter a webview don't drop the drag.           */
+#split-drag-capture {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+}
+
+#split-drag-capture.active {
+  display: block;
 }
 
 /* ── Box Wrapper ────────────────────────────────────────── */

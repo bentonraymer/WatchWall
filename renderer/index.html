@@ -13,6 +13,8 @@
   <main id="grid-area">
     <div id="grid-stage">
       <!-- .box wrappers injected here by app.js -->
+      <!-- split-divider shown in sidebar-1 / main-top-1 layouts -->
+      <div id="split-divider"></div>
     </div>
   </main>
 
@@ -267,6 +269,11 @@
 
     </div>
   </div>
+
+  <!-- Transparent full-screen overlay active only while dragging the split
+       divider. Sits above all webviews so fast mouse movements that cross
+       into a webview don't drop the drag. -->
+  <div id="split-drag-capture"></div>
 
   <script src="app.js"></script>
 </body>

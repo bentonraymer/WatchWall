@@ -16,8 +16,32 @@
 // window.chrome, or the OS version — those are already correct, and faking them
 // creates inconsistencies detection scripts flag.
 
+// Google sign-in rejects embedded Chromium outright, so there we present a
+// Firefox identity instead (see firefox-ua.js). It must match the User-Agent
+// header main.js sends for this host, and include the properties that differ
+// between Chrome and Firefox, or the page sees an inconsistent browser.
+const { isGoogleSignInHost, firefoxUserAgent } = require('./firefox-ua');
+
+function applyFirefoxIdentity() {
+  const ua = firefoxUserAgent(navigator.userAgent);
+  const platform = (/^Mozilla\/5\.0 \(([^;)]+)/.exec(ua) || [])[1] || '';
+  const define = (name, value) =>
+    Object.defineProperty(Navigator.prototype, name, { get: () => value, configurable: true });
+  define('userAgent', ua);
+  define('appVersion', `5.0 (${platform.startsWith('Windows') ? 'Windows' : platform})`);
+  define('vendor', '');
+  define('oscpu', (/^Mozilla\/5\.0 \(([^)]+); rv:/.exec(ua) || [])[1] || '');
+  define('userAgentData', undefined);
+  try { delete window.chrome; } catch (_) {}
+}
+
 (function () {
   try {
+    if (isGoogleSignInHost(location.hostname)) {
+      applyFirefoxIdentity();
+      return;
+    }
+
     const uad = navigator.userAgentData;
     if (!uad || !Array.isArray(uad.brands)) return;
     if (uad.brands.some((b) => b.brand === 'Google Chrome')) return; // already present
