@@ -21,43 +21,54 @@ For every box count, you can also switch to a Main + Sidebar or Main + Bottom la
 ### Smart Audio Routing & Simple Switching
 Only one panel plays audio at a time. Highlighting a panel unmutes it and mutes the rest, so you never fight for audio between tabs. Want to have one panel always audible? Per-panel audio overrides let you pin audio on as many panels as you want, independent of which one is highlighted.
 
-### Per-Panel Menu Bar
-Hover over any panel to get a quick-access menu without leaving the grid:
+### Panel Controls
+Move the mouse over any panel to see its name and controls:
 
-- **Go to URL** — navigate that panel to any URL or search query
-- **Highlight** — switch audio focus to this panel
-- **Audio Override** — toggle persistent audio on/off for this panel
-- **Close** — remove the panel; all other panels continue uninterrupted
+- **Back / Reload**
+- **Favorite** — star the YouTube channel it is showing
+- **Sound** — mute it, or keep its sound on while another panel is selected
+- **More** — go to an address, or jump to the channel's current live stream
+- **Close** — remove the panel, with Undo
 
-### URL Bar
-WatchWall supports any streaming service, video platform, or website that works in a web browser. It is not just limited to videos. For example, pull up a dashboard or radar to monitor alongside your streams. Each panel has a button to open a URL bar, allowing you to navigate to any site.
+Drag a panel (or its name) onto another to swap them. In Main + Sidebar and Main + Bottom layouts, drag the small grip beside the main panel to change how much space it gets.
+
+### Favorite Channels
+Star the YouTube channels you follow. **Add stream** then shows which of them are live, with the stream's title and viewers, and adds one in a single click. You can also search for channels there, or paste any link.
+
+WatchWall checks a channel by reading its public YouTube page, without your account. It only checks when you open Add stream, and at most once every two minutes. If a channel has several live streams, it finds the one YouTube features.
+
+### Saved Walls
+Save the open streams and their layout under a name, and bring them back in one click. Walls remember **channels**, not links: each one opens whatever that channel is streaming at the time.
+
+### Moving Between Devices
+Export your saved walls and your favorite channels as two small, readable `.json` files, then import them on another computer. Walls are exported from the saved walls menu, channels from **Settings → Channels & sites**. Importing only adds what's missing; it never replaces anything you have.
+
+### Any Website
+WatchWall supports any streaming service, video platform, or website that works in a web browser. It is not just limited to videos. For example, pull up a dashboard or radar to monitor alongside your streams. Paste a link into **Add stream**, or use **More → Go to address** on a panel.
 
 ### Highlighted Panel & Primary Slot Swapping
 Highlighting a panel does more than just switch audio. In layouts with a defined primary slot (Main + Sidebar, Main + Bottom), the highlighted panel swaps positions with whatever was in the primary slot. All page state, scroll position, and playback continue without interruption — only the position changes.
 
-### Box Number Overlays
-Toggle numbered badges over every panel to keep track of what's where. Badges appear in the top-left corner of each panel and never block interaction with the underlying page. This also simplifies usage of hotkeys, noted below.
+### Session Persistence
+WatchWall reopens where you left off: layout, streams, sound, selected panel and window size. A live stream that has since ended is replaced by whatever that channel is streaming now.
 
-### Session Persistance
-WatchWall remembers your session. On next launch, you're offered the option to restore exactly where you left off — layout, box count, all loaded URLs, audio override states, highlight position, and window size. Sessions autosave on every meaningful change.
+### Dock
+Move the mouse to the bottom edge of the window for Add stream, layouts, saved walls, full screen and settings. The dock floats over the wall only while you use it. Settings lets you move it to another edge or keep it visible.
 
-### Bottom App Hover Menu
-A bottom-edge hover zone gives you quick access to Add Panel, the Layout Picker, and the settings menu.
-
-### Customizable
-The settings menu allows you to:
-- Disable or enable keyboard shortcuts
-- Disable or change the color of the highlighted box indicator
-- Modify quick-launch site options presented to you when opening a new panel
-
-### Keyboard Shorcuts
+### Keyboard Shortcuts
+Use `Cmd` on macOS and `Ctrl` on Windows and Linux. These work even while a stream has the keyboard.
 
 | Key | Action |
 | --- | --- |
-| `F11` | Toggle fullscreen |
-| `Escape` | Close popup / modal |
-| `1`–`9` | Highlight panel by number |
-| `0` | Highlight panel 10 |
+| `Cmd/Ctrl` + `1`–`9`, `0` | Select panel 1–9, or 10 |
+| `Cmd/Ctrl` + `T` | Add stream |
+| `Cmd/Ctrl` + `W` | Close the selected panel |
+| `Cmd/Ctrl` + `Shift` + `T` | Reopen the last closed panel |
+| `Cmd/Ctrl` + `L` | Go to an address in the selected panel |
+| `Cmd/Ctrl` + `,` | Settings |
+| `F11` | Full screen |
+| `1`–`9`, `0` | Select a panel, when no stream has the keyboard |
+| `Escape` | Close the open menu |
 
 ## Installation
 ```bash

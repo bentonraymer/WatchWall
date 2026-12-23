@@ -1,116 +1,67 @@
-/* ── CSS Custom Properties ───────────────────────────────── */
+/* ── Tokens ─────────────────────────────────────────────── */
 :root {
-  --highlight-color: #3ea6ff; /* updated by JS when the user changes the setting */
-  --app-bg:         #0f0f0f; /* app background + letterbox colour; updated by applyBgColor() */
-  --box-gap:       0px;       /* gap between grid cells; updated by applyBoxStyles() */
-  --box-outer-gap: 0px;       /* padding around the outer edge of the grid; same value when enabled */
-  --box-corner-pct: 0;        /* unitless 0–50; border-radius computed below to stay circular on 16:9 */
+  /* Set by app.js from the user's preferences */
+  --highlight-color: #ef4b3f;
+  --app-bg:          #0f0f0f;
+  --box-gap:         0px;
+  --box-outer-gap:   0px;
+  --box-radius:      0px;
+
+  --surface:      #191b21;
+  --surface-high: #262932;
+  --hover:        rgba(255, 255, 255, 0.09);
+  --line:         rgba(255, 255, 255, 0.11);
+  --text:         #f1f2f4;
+  --text-dim:     #a4a9b5;
+  --accent:       #ef4b3f;    /* marks, selection */
+  --accent-fill:  #d0342a;    /* behind white text */
+  --radius:       8px;
+  --shadow:       0 10px 32px rgba(0, 0, 0, 0.5);
+  --fast:         120ms ease-out;
+
+  color-scheme: dark;
 }
 
-/* ── Reset & Base ───────────────────────────────────────── */
-*, *::before, *::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+/* ── Base ───────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 
 html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
   background: var(--app-bg);
-  color: #e8e8e8;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  font-size: 13px;
+  color: var(--text);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* ── App Shell ──────────────────────────────────────────── */
-body {
-  display: flex;
-  flex-direction: column;
-}
+body { display: flex; flex-direction: column; }
 
-/* ── Shared Controls ────────────────────────────────────── */
-.menu-btn {
-  display: flex;
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: none; cursor: pointer; }
+button:disabled { opacity: 0.4; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.icon { display: inline-flex; flex: none; }
+.icon svg { width: 18px; height: 18px; }
+
+.icon-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  background: transparent;
-  color: #c8c8c8;
-  border: 1px solid #333;
-  border-radius: 5px;
-  cursor: pointer;
-  font-size: 12px;
-  font-family: inherit;
-  line-height: 1;
-  transition: background 100ms, color 100ms, border-color 100ms;
-  white-space: nowrap;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  transition: background var(--fast), color var(--fast);
 }
-
-.menu-btn:hover {
-  background: #2a2a2a;
-  color: #ffffff;
-  border-color: #444;
-}
-
-.menu-btn:active {
-  background: #333;
-}
-
-.menu-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.menu-btn[aria-pressed="true"] {
-  background: #1e3a5f;
-  color: #3ea6ff;
-  border-color: #2a5a8f;
-}
-
-.menu-label {
-  font-size: 12px;
-  color: #888;
-}
-
-.menu-select {
-  padding: 4px 8px;
-  background: #1a1a1a;
-  color: #c8c8c8;
-  border: 1px solid #333;
-  border-radius: 5px;
-  font-size: 12px;
-  font-family: inherit;
-  cursor: pointer;
-  outline: none;
-  transition: border-color 100ms;
-  max-width: 220px;
-}
-
-.menu-select:hover {
-  border-color: #444;
-  color: #ffffff;
-}
-
-.menu-select:focus {
-  border-color: #3ea6ff;
-}
-
-/* Style the dropdown options */
-.menu-select option {
-  background: #1a1a1a;
-  color: #e8e8e8;
-}
-
-.menu-separator {
-  width: 1px;
-  height: 18px;
-  background: #2e2e2e;
-  flex: 0 0 auto;
-}
+.icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn.is-on { color: var(--accent); }
+.icon-btn.is-busy .icon { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 
 /* ── Grid Area ──────────────────────────────────────────── */
 /* Centering shell — letterbox background shows when stage doesn't fill */
@@ -167,7 +118,7 @@ body {
 #split-divider::before {
   content: '';
   position: absolute;
-  background: rgba(255, 255, 255, 0.45);
+  background: var(--accent);
   border-radius: 2px;
   opacity: 0;
   transition: opacity 120ms;
@@ -190,23 +141,42 @@ body {
   transform: translateY(-50%);
 }
 
+/* Small grip, always visible, to show that the split can be dragged */
+#split-divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  background: rgba(255, 255, 255, 0.45);
+  border-radius: 2px;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+  transition: background var(--fast);
+  pointer-events: none;
+}
+#split-divider.split-divider--vertical::after { width: 4px; height: 28px; }
+#split-divider:hover::after, #split-divider.dragging::after { background: var(--accent); }
+#split-divider:not([class*="split-divider--"])::after { display: none; }
+
 #split-divider:hover::before,
 #split-divider.dragging::before {
   opacity: 1;
 }
 
 /* ── Split Drag Capture Overlay ─────────────────────────── */
-/* Full-screen transparent layer shown only while dragging the split divider.
+/* Full-screen transparent layer shown only while dragging the split divider or a box.
    Sits above webviews (which swallow mouse events in their own process) so
    fast mouse movements that enter a webview don't drop the drag.           */
-#split-drag-capture {
+#drag-cover {
   display: none;
   position: fixed;
   inset: 0;
   z-index: 200;
 }
 
-#split-drag-capture.active {
+#drag-cover.active {
   display: block;
 }
 
@@ -220,671 +190,384 @@ body {
      The grid column-track width determines the box inline size; aspect-ratio
      then locks the height to exactly 9/16 of that width. */
   aspect-ratio: 16 / 9;
-  /* Circular corners on a 16:9 box.
-     border-radius: H / V  (horizontal / vertical per-corner radii)
-     We want both axes to resolve to the same pixel length, using N% of height as the target:
-       vertical   = N% of height           → calc(var(--box-corner-pct) * 1%)
-       horizontal = same px as % of width  → px = N% * height = N% * width * (9/16)
-                  → as % of width          = N% * (9/16) = N * 0.5625%             */
-  border-radius: calc(var(--box-corner-pct) * 0.5625%) / calc(var(--box-corner-pct) * 1%);
-  /* 1px border between boxes for visual separation */
-  outline: 1px solid #1e1e1e;
-  outline-offset: -1px;
+  border-radius: var(--box-radius);
 }
 
-/* Highlighted box: outline kept for the brief moment before the webview
-   renders; the persistent indicator is the inset box-shadow on the
-   click-guard overlay (z-index 10), which sits above the webview. */
-.box--highlighted {
-  outline: 2px solid var(--highlight-color);
-  outline-offset: -2px;
+/* Sits in the same cell as its box, below all boxes. */
+.box { z-index: 1; }
+.box-shadow {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--box-radius);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.6), 0 8px 30px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
 }
 
-/* ── Webview ─────────────────────────────────────────────── */
+/* ── Webview ────────────────────────────────────────────── */
 .box webview {
   position: absolute;
   top: 0;
   left: 0;
   transform-origin: top left;
   border: none;
-  /* Width, height, and transform are set dynamically by JS based on the
-     Viewport Width preference (prefs.boxViewportWidth).                */
+  /* Width, height, and transform are set by JS (see createBox) */
 }
 
-/* ── Click Guard ─────────────────────────────────────────── */
-/* Transparent overlay above the webview. Captures clicks on unhighlighted
-   boxes so they switch highlight without the click reaching YouTube.
-   Disabled (pointer-events:none) on the highlighted box so the user can
-   interact with that webview normally. */
+/* Covers the page for a few frames while it is resized, see createBox */
+.box-still { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* Transparent layer above the webview. On boxes that aren't selected it takes
+   clicks and drags, so a click selects the box without pausing its video. On the
+   selected box it lets everything through and only draws the ring. */
 .box-click-guard {
   position: absolute;
   inset: 0;
   z-index: 10;
   cursor: pointer;
-  border-radius: inherit; /* follow .box border-radius so the highlight ring rounds too */
+  border-radius: inherit;
 }
-
 .box--highlighted .box-click-guard {
   pointer-events: none;
   box-shadow: inset 0 0 0 2px var(--highlight-color);
 }
+.box.dragging { opacity: 0.55; }
+.box.drop-target .box-click-guard {
+  box-shadow: inset 0 0 0 3px var(--accent);
+  background: rgba(239, 75, 63, 0.18);
+}
 
-/* ── Session Restore Dialog ──────────────────────────────── */
-#restore-backdrop {
-  display: none;
-  position: fixed;
+/* ── Box Controls ───────────────────────────────────────── */
+.box-ui {
+  position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  z-index: 4000; /* above everything */
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px;
+  pointer-events: none;
+  container-type: inline-size;
+}
+.chip, .tools {
+  display: flex;
   align-items: center;
-  justify-content: center;
+  height: 32px;
+  background: rgba(20, 22, 27, 0.9);
+  border-radius: var(--radius);
+  opacity: 0;
+  transition: opacity var(--fast);
+}
+.chip {
+  gap: 7px;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: 12px;
+  cursor: grab;
+}
+.chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .icon svg { width: 14px; height: 14px; }
+.live-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.tools { flex: none; padding: 1px; margin-left: auto; }
+.tools .icon-btn { color: var(--text); }
+.tools .icon-btn.is-on { color: var(--accent); }
+.tools .tool--close:hover { background: var(--accent-fill); }
+
+.box.awake .chip, .box.awake .tools, .box-ui:focus-within .tools,
+[data-labels="number"] .chip, [data-labels="name"] .chip {
+  opacity: 1;
+}
+[data-labels="number"] .box:not(.awake) .chip > :not(b) { display: none; }
+.box.awake .chip, .box.awake .tools, .box-ui:focus-within .tools { pointer-events: auto; }
+
+/* Fewer buttons in smaller boxes; the rest are in the "more" menu. */
+@container (max-width: 380px) {
+  .tool--wide { display: none; }
+}
+@container (max-width: 250px) {
+  .tool--mid { display: none; }
+  .chip, .tools { height: 26px; }
+  .chip { padding: 0 7px; font-size: 11px; }
+  .tools .icon-btn { width: 24px; height: 24px; }
+  .tools .icon svg { width: 15px; height: 15px; }
 }
 
-#restore-backdrop.visible {
-  display: flex;
-}
-
-#restore-dialog {
-  background: #1c1c1c;
-  border: 1px solid #383838;
-  border-radius: 12px;
-  padding: 28px 32px 24px;
-  width: 340px;
-  max-width: calc(100vw - 48px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7);
-  text-align: center;
-}
-
-.restore-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #ffffff;
-  margin-bottom: 8px;
-}
-
-.restore-body {
-  font-size: 13px;
-  color: #999;
-  margin-bottom: 24px;
-  line-height: 1.5;
-}
-
-.restore-btns {
-  display: flex;
-  gap: 10px;
-  justify-content: center;
-}
-
-.restore-btn {
-  flex: 1;
-  padding: 8px 16px;
-  background: #2a2a2a;
-  color: #c8c8c8;
-  border: 1px solid #3a3a3a;
-  border-radius: 6px;
-  font-size: 13px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background 100ms, border-color 100ms, color 100ms;
-}
-
-.restore-btn:hover {
-  background: #333;
-  border-color: #505050;
-  color: #fff;
-}
-
-.restore-btn--primary {
-  background: #3ea6ff;
-  color: #000;
-  border-color: #3ea6ff;
-  font-weight: 600;
-}
-
-.restore-btn--primary:hover {
-  background: #5ab8ff;
-  border-color: #5ab8ff;
-  color: #000;
-}
-
-/* ── New Box Picker ──────────────────────────────────────── */
-#newbox-backdrop {
-  display: none;
+.drag-ghost {
   position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  z-index: 3200;
-  align-items: center;
-  justify-content: center;
-}
-
-#newbox-backdrop.visible {
-  display: flex;
-}
-
-#newbox-dialog {
-  background: #1c1c1c;
-  border: 1px solid #383838;
-  border-radius: 12px;
-  width: 420px;
-  max-width: calc(100vw - 48px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7);
+  top: 0;
+  left: 0;
+  z-index: 5000;
+  max-width: 240px;
+  padding: 6px 12px;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  background: var(--accent-fill);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  pointer-events: none;
 }
 
-#newbox-header {
+/* ── Dock ───────────────────────────────────────────────── */
+/* The trigger is a thin strip along one window edge. It is all that covers the
+   wall until the pointer reaches it, so page controls near the edge still work. */
+#dock-trigger { position: fixed; z-index: 1000; }
+#dock {
+  position: fixed;
+  z-index: 3100;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--fast);
+}
+#dock.visible, body.menu-pinned #dock { opacity: 1; pointer-events: auto; }
+
+.dock-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  min-width: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  white-space: nowrap;
+  transition: background var(--fast);
+}
+.dock-btn:hover:not(:disabled), .dock-btn[aria-expanded="true"] { background: var(--hover); }
+.dock-btn--main { background: var(--accent-fill); padding: 0 12px 0 9px; }
+.dock-btn--main:hover:not(:disabled), .dock-btn--main[aria-expanded="true"] { background: #b92c23; }
+#btn-walls-label { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+
+body[data-menu-pos="bottom"] #dock-trigger { bottom: 0; left: 0; right: 0; height: 8px; }
+body[data-menu-pos="top"]    #dock-trigger { top: 0;    left: 0; right: 0; height: 8px; }
+body[data-menu-pos="left"]   #dock-trigger { left: 0;  top: 0; bottom: 0; width: 8px; }
+body[data-menu-pos="right"]  #dock-trigger { right: 0; top: 0; bottom: 0; width: 8px; }
+body.menu-pinned #dock-trigger { display: none; }
+
+body[data-menu-pos="bottom"] #dock { bottom: 6px; left: 50%; transform: translateX(-50%); }
+body[data-menu-pos="top"]    #dock { top: 6px;    left: 50%; transform: translateX(-50%); }
+body[data-menu-pos="left"]   #dock { left: 6px;  top: 50%; transform: translateY(-50%); }
+body[data-menu-pos="right"]  #dock { right: 6px; top: 50%; transform: translateY(-50%); }
+body[data-menu-pos="left"] #dock, body[data-menu-pos="right"] #dock { flex-direction: column; }
+body[data-menu-pos="left"] .dock-label, body[data-menu-pos="right"] .dock-label { display: none; }
+body[data-menu-pos="left"] .dock-btn, body[data-menu-pos="right"] .dock-btn { width: 34px; padding: 0; }
+
+/* ── Panels ─────────────────────────────────────────────── */
+#scrim { display: none; position: fixed; inset: 0; z-index: 3000; }
+#scrim.open { display: block; }
+
+.panel {
+  display: none;
+  position: fixed;
+  z-index: 3200;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.panel.open { display: flex; }
+
+/* Panels opened from the dock sit next to it, whichever edge it is on. */
+.panel--dock { flex-direction: column; max-width: calc(100vw - 16px); max-height: min(560px, calc(100vh - 70px)); }
+body[data-menu-pos="bottom"] .panel--dock { bottom: 56px; left: 50%; transform: translateX(-50%); }
+body[data-menu-pos="top"]    .panel--dock { top: 56px;    left: 50%; transform: translateX(-50%); }
+body[data-menu-pos="left"]   .panel--dock { left: 56px;  top: 50%; transform: translateY(-50%); }
+body[data-menu-pos="right"]  .panel--dock { right: 56px; top: 50%; transform: translateY(-50%); }
+
+#panel-add   { width: 440px; }
+#panel-walls { width: 380px; }
+.panel-top { display: flex; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); }
+.panel-top--foot { border-bottom: none; border-top: 1px solid var(--line); }
+.panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 10px; }
+
+.field {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.field::placeholder { color: var(--text-dim); }
+.field:focus { outline: none; border-color: var(--accent); }
+.field.invalid { border-color: var(--accent); }
+select.field { flex: none; background: var(--surface-high); }
+
+.btn {
+  height: 34px;
+  padding: 0 14px;
+  background: var(--surface-high);
+  border-radius: var(--radius);
+  white-space: nowrap;
+}
+.btn:hover { background: #333744; }
+
+.section-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid #2a2a2a;
-}
-
-#newbox-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(82px, 1fr));
-  gap: 6px;
-  padding: 14px;
-  max-height: 360px;
-  overflow-y: auto;
-}
-
-#newbox-grid:empty::after,
-#newbox-grid .newbox-empty {
-  grid-column: 1 / -1;
-  text-align: center;
-  color: #484848;
+  height: 30px;
+  margin-top: 6px;
+  padding: 0 2px 0 8px;
   font-size: 12px;
-  padding: 24px 0;
+  color: var(--text-dim);
+}
+.hint { padding: 6px 8px 8px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+
+.row { display: flex; align-items: center; gap: 2px; border-radius: var(--radius); }
+.row:hover { background: rgba(255, 255, 255, 0.04); }
+.row--edit { padding: 6px; }
+.row--plain { gap: 10px; padding: 3px 0 3px 8px; }
+.row--plain .row-title { flex: 1; }
+.row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+.row-main:hover:not(:disabled) { background: var(--hover); }
+.row-main--solo { width: 100%; margin-top: 4px; }
+.row-main--solo > .icon { width: 34px; justify-content: center; }
+.row-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.row-title, .row-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-detail, .row-note { font-size: 12px; color: var(--text-dim); }
+.row-action { display: flex; color: var(--text-dim); }
+
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--surface-high);
+  object-fit: cover;
+}
+.live-badge {
+  flex: none;
+  padding: 1px 7px;
+  font-size: 11px;
+  background: var(--accent-fill);
+  border-radius: 4px;
 }
 
-.site-btn {
+.sites { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px; }
+.site {
   display: flex;
-  flex-direction: column;
   align-items: center;
   gap: 7px;
-  padding: 14px 8px 11px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-  color: #b0b0b0;
-  font-family: inherit;
-  transition: background 100ms, border-color 100ms, color 100ms;
+  height: 32px;
+  padding: 0 11px;
+  background: var(--surface-high);
+  border-radius: var(--radius);
+  font-size: 12px;
 }
+.site:hover { background: #333744; }
+.favicon { width: 16px; height: 16px; border-radius: 3px; }
 
-.site-btn:hover {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
-}
-
-.site-btn:active {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.site-btn-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  object-fit: contain;
-  background: #111;
-}
-
-/* Fallback placeholder when favicon fails to load */
-.site-btn-icon-fallback {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  background: #2a2a2a;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #555;
-  flex: 0 0 auto;
-}
-
-.site-btn-label {
-  font-size: 11px;
-  text-align: center;
-  line-height: 1.3;
-  max-width: 72px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* "Go to URL" variant — dashed border distinguishes it from preset sites */
-.site-btn--custom {
-  border: 1px dashed #383838;
-  color: #888;
-}
-
-.site-btn--custom:hover {
-  border-color: #3ea6ff;
-  color: #3ea6ff;
-  background: rgba(62, 166, 255, 0.06);
-}
-
-.site-btn--custom .site-btn-icon-fallback {
-  color: inherit;
-}
-
-/* ── Settings Popup ──────────────────────────────────────── */
-#settings-backdrop {
-  display: none;
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  z-index: 3500;
-  align-items: center;
-  justify-content: center;
-}
-
-#settings-backdrop.visible {
-  display: flex;
-}
-
-#settings-dialog {
-  background: #1c1c1c;
-  border: 1px solid #383838;
-  border-radius: 12px;
-  width: 380px;
-  max-width: calc(100vw - 48px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7);
-  overflow: hidden;
-}
-
-#settings-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid #2a2a2a;
-}
-
-#settings-logo-section {
-  padding: 22px 24px 16px;
-  display: flex;
-  justify-content: center;
-  border-bottom: 1px solid #2a2a2a;
-}
-
-#settings-logo {
-  width: 88%;
-  height: auto;
-  object-fit: contain;
-}
-
-.settings-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #ffffff;
-}
-
-#settings-footer {
-  border-top: 1px solid #222;
-  padding: 9px 18px;
-  text-align: center;
-  font-size: 11px;
-  color: #383838;
-  letter-spacing: 0.03em;
-}
-
-.settings-close-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: none;
-  background: transparent;
-  color: #777;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 100ms, color 100ms;
-  flex: 0 0 auto;
-}
-
-.settings-close-btn:hover {
-  background: #2e2e2e;
-  color: #e8e8e8;
-}
-
-#settings-body {
-  padding: 4px 0 8px;
-}
-
-.settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 12px 18px;
-  transition: background 80ms;
-}
-
-.settings-row:hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.settings-row-info {
+/* Layout pictures */
+#panel-layout { flex-direction: row; gap: 4px; padding: 8px; }
+.layout-option {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  color: var(--text-dim);
 }
+.layout-option:hover { background: var(--hover); color: var(--text); }
+.layout-option[aria-pressed="true"] { color: var(--text); box-shadow: inset 0 0 0 2px var(--accent); }
+.thumb { width: 80px; height: 45px; flex: none; fill: #7d8492; }
+.layout-option[aria-pressed="true"] .thumb { fill: #d9dce2; }
+.row .thumb { width: 48px; height: 27px; }
 
-.settings-row-label {
-  font-size: 13px;
-  color: #e8e8e8;
-  font-weight: 500;
-}
-
-.settings-row-desc {
-  font-size: 11px;
-  color: #5a5a5a;
-  line-height: 1.4;
-}
-
-/* Section label inside settings (e.g. "Quick Launch Sites") */
-.settings-section-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: #484848;
-  padding: 12px 18px 4px;
-}
-
-/* Settings — individual site row */
-#settings-sites-list {
-  max-height: 200px;
-  overflow-y: auto;
-}
-
-.settings-site-row {
+/* Box menu */
+#panel-box { flex-direction: column; min-width: 210px; max-width: 320px; padding: 5px; }
+.menu-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 18px;
-  transition: background 80ms;
-}
-
-.settings-site-row:hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.settings-site-favicon {
-  width: 18px;
-  height: 18px;
-  border-radius: 3px;
-  flex: 0 0 auto;
-  object-fit: contain;
-  background: #111;
-}
-
-.settings-site-label {
-  flex: 1;
-  font-size: 12px;
-  color: #c0c0c0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.settings-site-remove {
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: none;
-  background: transparent;
-  color: #555;
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 100ms, color 100ms;
-}
-
-.settings-site-remove:hover {
-  background: rgba(255, 80, 80, 0.15);
-  color: #ff7070;
-}
-
-/* Settings — add-site row */
-.settings-add-site-row {
-  display: flex;
-  gap: 8px;
-  padding: 8px 18px 14px;
-}
-
-.settings-add-site-input {
-  flex: 1;
-  padding: 5px 10px;
-  background: #0f0f0f;
-  border: 1px solid #2e2e2e;
-  border-radius: 5px;
-  color: #e8e8e8;
-  font-size: 12px;
-  font-family: inherit;
-  outline: none;
-  transition: border-color 100ms;
-  min-width: 0;
-}
-
-.settings-add-site-input:focus {
-  border-color: #3ea6ff;
-}
-
-.settings-add-site-input::placeholder {
-  color: #3a3a3a;
-}
-
-.settings-add-site-btn {
-  flex: 0 0 auto;
-  padding: 5px 14px;
-  background: #1e3a5f;
-  color: #3ea6ff;
-  border: 1px solid #2a5a8f;
-  border-radius: 5px;
-  font-size: 12px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background 100ms;
-  white-space: nowrap;
-}
-
-.settings-add-site-btn:hover {
-  background: #274e80;
-}
-
-/* ── Advanced Settings fold-down ─────────────────────────────── */
-#settings-advanced {
-  border-top: 1px solid #1e1e1e;
-  margin-top: 4px;
-}
-
-/* Hide the native disclosure triangle */
-#settings-advanced > summary {
-  list-style: none;
-}
-#settings-advanced > summary::-webkit-details-marker {
-  display: none;
-}
-
-#settings-advanced-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 18px 12px;
-  cursor: pointer;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: #484848;
-  user-select: none;
-  transition: color 100ms;
-}
-
-#settings-advanced-summary:hover {
-  color: #777;
-}
-
-/* Chevron arrow */
-#settings-advanced-summary::after {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform 180ms ease;
-  flex-shrink: 0;
-}
-
-#settings-advanced[open] > #settings-advanced-summary::after {
-  transform: rotate(45deg);
-}
-
-/* Gap settings row — range slider + numeric readout */
-.settings-gap-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-}
-
-.settings-range {
-  -webkit-appearance: none;
-  width: 90px;
-  height: 20px;          /* tall enough to contain the thumb without clipping */
-  background: transparent;
-  outline: none;
-  cursor: pointer;
-}
-
-.settings-range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: #333;
-  transition: background 100ms;
-}
-
-.settings-range:hover::-webkit-slider-runnable-track {
-  background: #444;
-}
-
-.settings-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #3ea6ff;
-  cursor: pointer;
-  margin-top: -5px;      /* centres thumb on the 4px track: -(14-4)/2 */
-  transition: background 100ms, transform 100ms;
-}
-
-.settings-range::-webkit-slider-thumb:hover {
-  background: #5ab8ff;
-  transform: scale(1.15);
-}
-
-.settings-range-label {
-  font-size: 11px;
-  color: #888;
-  width: 44px;           /* fixed — wide enough for "1920px", prevents layout shift */
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Small inline reset button used next to colour pickers */
-.settings-reset-btn {
-  font-size: 11px;
-  color: #555;
-  background: none;
-  border: 1px solid #2e2e2e;
-  border-radius: 4px;
-  padding: 3px 8px;
-  cursor: pointer;
-  transition: color 100ms, border-color 100ms;
-  white-space: nowrap;
-}
-.settings-reset-btn:hover {
-  color: #aaa;
-  border-color: #555;
-}
-
-/* Highlight settings row — toggle + color swatch side by side */
-.settings-highlight-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 0 0 auto;
-}
-
-input[type="color"].settings-color-input {
-  -webkit-appearance: none;
-  width: 30px;
-  height: 30px;
-  border: 1px solid #383838;
+  height: 34px;
+  padding: 0 10px;
   border-radius: 6px;
-  background: none;
-  cursor: pointer;
-  padding: 2px;
-  transition: border-color 100ms, opacity 100ms;
+  text-align: left;
 }
+.menu-item span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item .icon { color: var(--text-dim); }
+.menu-item:hover { background: var(--hover); }
 
-input[type="color"].settings-color-input:hover {
-  border-color: #555;
+#panel-address { top: 22%; left: 50%; transform: translateX(-50%); width: min(520px, calc(100vw - 24px)); padding: 10px; }
+#address-form { display: flex; flex: 1; gap: 8px; }
+
+/* ── Settings ───────────────────────────────────────────── */
+/* No dimming behind it, so changes show on the wall as they are made. */
+#panel-settings {
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  flex-direction: column;
+  width: 340px;
+  max-width: calc(100vw - 16px);
 }
+.settings-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 10px 10px 16px; }
+.settings-head img { height: 30px; }
+.tabs { display: flex; gap: 2px; margin: 0 12px; padding: 3px; background: rgba(0, 0, 0, 0.28); border-radius: var(--radius); }
+.tabs button { flex: 1; height: 28px; border-radius: 6px; font-size: 12px; color: var(--text-dim); }
+.tabs button[aria-selected="true"] { background: var(--surface-high); color: var(--text); }
+#panel-settings .panel-body { padding: 8px 8px 16px; }
 
-input[type="color"].settings-color-input::-webkit-color-swatch-wrapper {
-  padding: 0;
-}
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 6px 8px; }
+.setting > div:first-child { min-width: 0; }
+.setting small { display: block; font-size: 12px; color: var(--text-dim); }
+.setting-control { display: flex; align-items: center; gap: 8px; flex: none; }
+.setting-value { width: 46px; text-align: right; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.segmented { display: flex; padding: 2px; background: rgba(0, 0, 0, 0.28); border-radius: 6px; }
+.segmented button { min-width: 26px; height: 22px; padding: 0 5px; border-radius: 4px; font-size: 12px; color: var(--text-dim); }
+.segmented button:hover { color: var(--text); }
+.segmented button[aria-pressed="true"] { background: var(--surface-high); color: var(--text); }
+#radius-value { width: 18px; }
+#setting-radius { width: 78px; }   /* leaves room for the unit switch */
+.text-btn { padding: 0 6px; font-size: 12px; color: var(--text-dim); }
+.walls-head { flex: none; margin: 6px 8px 0; }
+.text-btn:disabled:hover { color: var(--text-dim); text-decoration: none; }
+.text-btn:hover { color: var(--text); text-decoration: underline; }
+#site-form { display: flex; gap: 8px; padding: 8px; }
 
-input[type="color"].settings-color-input::-webkit-color-swatch {
-  border: none;
-  border-radius: 4px;
-}
+input[type="range"] { width: 104px; accent-color: var(--accent); }
+input[type="color"] { width: 32px; height: 26px; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 2px; cursor: pointer; }
+input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"]::-webkit-color-swatch { border: none; border-radius: 3px; }
+input[type="color"]:disabled { opacity: 0.35; }
 
-input[type="color"].settings-color-input:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-}
-
-/* Toggle switch */
-.toggle-switch {
-  flex: 0 0 auto;
+.switch {
+  -webkit-appearance: none;
   position: relative;
+  flex: none;
   width: 36px;
   height: 20px;
+  border-radius: 10px;
+  background: #454a57;
   cursor: pointer;
+  transition: background var(--fast);
 }
-
-.toggle-switch input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.toggle-track {
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
-  background: #333;
-  transition: background 150ms;
-}
-
-.toggle-track::after {
+.switch::after {
   content: '';
   position: absolute;
   top: 2px;
@@ -892,376 +575,36 @@ input[type="color"].settings-color-input:disabled {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #666;
-  transition: transform 150ms, background 150ms;
+  background: #fff;
+  transition: transform var(--fast);
 }
+.switch:checked { background: var(--accent-fill); }
+.switch:checked::after { transform: translateX(16px); }
 
-.toggle-switch input:checked + .toggle-track {
-  background: #1e3a5f;
-}
-
-.toggle-switch input:checked + .toggle-track::after {
-  transform: translateX(16px);
-  background: #3ea6ff;
-}
-
-/* ── URL Popup ───────────────────────────────────────────── */
-#url-popup-backdrop {
-  display: none;
+/* ── Toast ──────────────────────────────────────────────── */
+#toast {
   position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  z-index: 3000;
-  align-items: center;
-  justify-content: center;
-}
-
-#url-popup-backdrop.visible {
-  display: flex;
-}
-
-#url-popup {
-  background: #1c1c1c;
-  border: 1px solid #383838;
-  border-radius: 12px;
-  padding: 20px;
-  width: 560px;
-  max-width: calc(100vw - 48px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7);
-}
-
-#url-popup-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: #0f0f0f;
-  border: 1px solid #2e2e2e;
-  border-radius: 999px;
-  padding: 5px 5px 5px 8px;
-}
-
-
-#url-input {
-  flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
-  color: #e8e8e8;
-  font-size: 14px;
-  font-family: inherit;
-  padding: 0 4px;
-  min-width: 0;
-}
-
-#url-input::placeholder {
-  color: #484848;
-}
-
-#url-submit {
-  flex: 0 0 auto;
-  padding: 5px 18px;
-  background: #3ea6ff;
-  color: #000;
-  border: none;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background 100ms;
-}
-
-#url-submit:hover {
-  background: #5ab8ff;
-}
-
-/* ── Box Number Overlay ──────────────────────────────────── */
-.box-overlay {
-  position: absolute;
-  /* Shift inward so the badge clears the rounded corner at any radius.
-     r (px) = --box-corner-pct × 1% × box-height (vertical radius).
-     Safe inset = r × (1 − 1/√2) ≈ 0.293r.
-     top  uses % of height → 0.293 × P% → we use 0.35% for a small margin.
-     left uses % of width  → same px ÷ width = 0.293 × P% × (9/16) → 0.20%.
-     max() keeps the baseline 8px when corner-pct is 0.           */
-  top:  max(8px, calc(var(--box-corner-pct) * 0.35%));
-  left: max(8px, calc(var(--box-corner-pct) * 0.20%));
-  z-index: 20; /* above click-guard (10), below hover menu (30) */
-  background: rgba(0, 0, 0, 0.62);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  font-family: inherit;
-  line-height: 1;
-  padding: 4px 7px;
-  border-radius: 5px;
-  pointer-events: none; /* never blocks webview or click-guard interaction */
-  opacity: 0;
-  transition: opacity 150ms;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-#grid-stage.overlays-active .box-overlay {
-  opacity: 1;
-}
-
-/* ── Audio Override Indicator ────────────────────────────── */
-/* Speaker badge, top-right corner; only visible when override is active. */
-.box-audio-indicator {
-  position: absolute;
-  top:   max(8px, calc(var(--box-corner-pct) * 0.35%));
-  right: max(8px, calc(var(--box-corner-pct) * 0.20%));
-  z-index: 20; /* same level as box-overlay, above click-guard (10) */
-  background: rgba(0, 0, 0, 0.62);
-  color: #3ea6ff;
-  display: flex;
-  align-items: center;
-  padding: 4px 6px;
-  border-radius: 5px;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 150ms;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.box-audio-indicator.active {
-  opacity: 1;
-}
-
-/* ── Per-Box Hover Menu ──────────────────────────────────── */
-.box-menu {
-  position: absolute;
-  top: 8px;
+  top: 14px;
   left: 50%;
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 24px);
+  padding: 9px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
   transform: translateX(-50%);
-  z-index: 30; /* above click-guard (10) and highlight ring */
-  display: flex;
-  gap: 4px;
-  padding: 5px 6px;
-  background: rgba(0, 0, 0, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 150ms;
-  white-space: nowrap;
+  transition: opacity var(--fast);
 }
+#toast.visible { opacity: 1; pointer-events: auto; }
+#toast button { color: #ff8b80; font-weight: 600; }
+#toast button:hover { text-decoration: underline; }
 
-.box:hover .box-menu {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.box-menu-btn {
-  padding: 3px 9px;
-  background: transparent;
-  color: #d8d8d8;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 11px;
-  font-family: inherit;
-  line-height: 1.5;
-  transition: background 100ms, border-color 100ms, color 100ms;
-  white-space: nowrap;
-}
-
-.box-menu-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.28);
-  color: #fff;
-}
-
-.box-menu-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.box-menu-btn--icon {
-  padding: 4px 7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-}
-
-.box-menu-btn--close {
-  color: #ff7070;
-  border-color: rgba(255, 100, 100, 0.2);
-}
-
-.box-menu-btn--close:hover {
-  background: rgba(255, 80, 80, 0.15);
-  border-color: rgba(255, 100, 100, 0.45);
-  color: #ff9090;
-}
-
-/* ── Bottom Bar Logo ─────────────────────────────────────── */
-#bottom-bar-logo {
-  height: 20px;
-  width: auto;
-  object-fit: contain;
-  border-radius: 3px;
-  opacity: 0.7;
-  flex: 0 0 auto;
-}
-
-/* ── Menu Bar Hover Zone ─────────────────────────────────── */
-/* The hover zone is a fixed container that positions the trigger strip and
-   the menu panel.  Position-specific geometry is driven by data-menu-pos on
-   <body>.  The trigger always sits at z-index 1000 so it captures the cursor
-   even when it is over a webview; the menu appears right at the same edge so
-   no gap needs to be crossed.                                              */
-
-#bottom-hover-zone {
-  position: fixed;
-  z-index: 1000;
-  pointer-events: none;
-}
-
-#bottom-trigger {
-  position: absolute;
-  pointer-events: auto;
-}
-
-/* Shared menu panel styles */
-#window-hover-menu {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  background: rgba(18, 18, 18, 0.94);
-  border: 1px solid #2e2e2e;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms;
-  white-space: nowrap;
-}
-
-#window-hover-menu.visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* ── BOTTOM (default) ────────────────────────────────────── */
-body[data-menu-pos="bottom"] #bottom-hover-zone {
-  bottom: 0; left: 0; right: 0;
-}
-body[data-menu-pos="bottom"] #bottom-trigger {
-  bottom: 0; left: 0; right: 0; height: 40px;
-}
-body[data-menu-pos="bottom"] #window-hover-menu {
-  bottom: 0; left: 50%; transform: translateX(-50%);
-  flex-direction: row;
-  border-radius: 8px 8px 0 0;
-  border-bottom: none;
-}
-
-/* ── TOP ─────────────────────────────────────────────────── */
-body[data-menu-pos="top"] #bottom-hover-zone {
-  top: 0; left: 0; right: 0;
-}
-body[data-menu-pos="top"] #bottom-trigger {
-  top: 0; left: 0; right: 0; height: 40px;
-}
-body[data-menu-pos="top"] #window-hover-menu {
-  top: 0; left: 50%; transform: translateX(-50%);
-  flex-direction: row;
-  border-radius: 0 0 8px 8px;
-  border-top: none;
-}
-
-/* ── LEFT ────────────────────────────────────────────────── */
-body[data-menu-pos="left"] #bottom-hover-zone {
-  left: 0; top: 0; bottom: 0;
-}
-body[data-menu-pos="left"] #bottom-trigger {
-  left: 0; top: 0; bottom: 0; width: 20px;
-}
-body[data-menu-pos="left"] #window-hover-menu {
-  left: 0; top: 50%; transform: translateY(-50%);
-  flex-direction: column;
-  align-items: stretch;
-  width: 148px;
-  padding: 10px 8px;
-  border-radius: 0 8px 8px 0;
-  border-left: none;
-}
-
-/* ── RIGHT ───────────────────────────────────────────────── */
-body[data-menu-pos="right"] #bottom-hover-zone {
-  right: 0; top: 0; bottom: 0;
-}
-body[data-menu-pos="right"] #bottom-trigger {
-  right: 0; top: 0; bottom: 0; width: 20px;
-}
-body[data-menu-pos="right"] #window-hover-menu {
-  right: 0; top: 50%; transform: translateY(-50%);
-  flex-direction: column;
-  align-items: stretch;
-  width: 148px;
-  padding: 10px 8px;
-  border-radius: 8px 0 0 8px;
-  border-right: none;
-}
-
-/* ── Vertical-mode item overrides (left & right) ─────────── */
-body[data-menu-pos="left"]  #window-hover-menu .menu-separator,
-body[data-menu-pos="right"] #window-hover-menu .menu-separator {
-  width: auto; height: 1px; align-self: stretch; margin: 2px 0;
-}
-
-body[data-menu-pos="left"]  #window-hover-menu .menu-btn,
-body[data-menu-pos="right"] #window-hover-menu .menu-btn {
-  width: 100%;
-  justify-content: flex-start;
-}
-
-body[data-menu-pos="left"]  #window-hover-menu .menu-select,
-body[data-menu-pos="right"] #window-hover-menu .menu-select {
-  width: 100%;
-  max-width: 100%;
-}
-
-body[data-menu-pos="left"]  #window-hover-menu .menu-label,
-body[data-menu-pos="right"] #window-hover-menu .menu-label {
-  padding: 4px 2px 0;
-  font-size: 10px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-body[data-menu-pos="left"]  #bottom-bar-logo,
-body[data-menu-pos="right"] #bottom-bar-logo {
-  width: 100%;
-  height: auto;
-  max-height: 22px;
-  align-self: center;
-}
-
-/* ── Pinned mode ─────────────────────────────────────────── */
-/* Always-visible: CSS keeps the menu shown regardless of the .visible class
-   (body.menu-pinned selector has higher specificity than #window-hover-menu
-   alone).  The trigger's pointer-events are disabled so it doesn't eat clicks
-   from webview content along that edge.                                     */
-body.menu-pinned #window-hover-menu {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-body.menu-pinned #bottom-trigger {
-  pointer-events: none;
-}
-
-/* Pinned left/right: span the full height so the reserved padding makes sense */
-body.menu-pinned[data-menu-pos="left"]  #window-hover-menu,
-body.menu-pinned[data-menu-pos="right"] #window-hover-menu {
-  top: 0;
-  bottom: 0;
-  transform: none;
-  overflow-y: auto;
-  justify-content: center;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }

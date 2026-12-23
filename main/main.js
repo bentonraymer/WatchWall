@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, session, components } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { identityFor, chromeUserAgent, firefoxUserAgent } = require('../renderer/browser-identity');
+const youtube = require('./youtube');
 
 const SESSION_PATH   = path.join(app.getPath('userData'), 'session.json');
 const SESSION_TMP    = path.join(app.getPath('userData'), 'session.tmp.json');
@@ -14,6 +15,31 @@ const SESSION_TMP_PATH = SESSION_TMP;
 const ICON_PATH = path.join(__dirname, '../watchwallicon.png');
 
 let mainWindow = null;
+
+// ── Keyboard shortcuts ───────────────────────────────────────
+// Handled here rather than in the page because a box that has been clicked into
+// receives the keyboard itself, so the app's own page never sees the keys.
+function shortcutFor(input) {
+  if (input.type !== 'keyDown' || input.isAutoRepeat) return null;
+  if (input.key === 'F11') return { action: 'fullscreen' };
+
+  const mod = process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta;
+  if (!mod || input.alt) return null;
+  const key = input.key.toLowerCase();
+  if (input.shift) return key === 't' ? { action: 'reopen' } : null;
+  if (/^[0-9]$/.test(key)) return { action: 'select', number: key === '0' ? 10 : Number(key) };
+  const action = { t: 'add', w: 'close', l: 'address', ',': 'settings' }[key];
+  return action ? { action } : null;
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('before-input-event', (event, input) => {
+    const shortcut = shortcutFor(input);
+    if (!shortcut || !mainWindow || mainWindow.isDestroyed()) return;
+    event.preventDefault();
+    mainWindow.webContents.send('app:shortcut', shortcut);
+  });
+});
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -78,11 +104,6 @@ function createWindow() {
     win.webContents.send('app:before-quit');
   });
 }
-
-// IPC: session:exists
-ipcMain.handle('session:exists', () => {
-  return fs.existsSync(SESSION_PATH);
-});
 
 // IPC: session:load
 ipcMain.handle('session:load', () => {
@@ -152,6 +173,45 @@ ipcMain.handle('prefs:save', (_, data) => {
     console.error('Failed to save prefs:', err);
   }
 });
+
+// IPC: file:export — asks where to save, then writes `data` as readable JSON.
+// Resolves to 'saved', 'canceled' or 'failed'.
+ipcMain.handle('file:export', async (_, defaultName, data) => {
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    defaultPath: path.join(app.getPath('documents'), path.basename(String(defaultName))),
+    filters: [{ name: 'WatchWall file', extensions: ['json'] }],
+  });
+  if (canceled || !filePath) return 'canceled';
+  try {
+    await fs.promises.writeFile(filePath, JSON.stringify(data, null, 2) + '\n', 'utf-8');
+    return 'saved';
+  } catch (err) {
+    console.error('Export failed:', err);
+    return 'failed';
+  }
+});
+
+// IPC: file:import — asks for a file and returns its parsed JSON. Resolves to
+// null if canceled and undefined if the file can't be read as JSON.
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+ipcMain.handle('file:import', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openFile'],
+    filters: [{ name: 'WatchWall file', extensions: ['json'] }],
+  });
+  if (canceled || !filePaths[0]) return null;
+  try {
+    if ((await fs.promises.stat(filePaths[0])).size > MAX_IMPORT_BYTES) return undefined;
+    const text = await fs.promises.readFile(filePaths[0], 'utf-8');
+    return JSON.parse(text.replace(/^\uFEFF/, '')) ?? undefined;
+  } catch {
+    return undefined;
+  }
+});
+
+// IPC: YouTube channel lookups (see youtube.js)
+ipcMain.handle('youtube:check-live',    (_, id)    => youtube.checkLive(id));
+ipcMain.handle('youtube:find-channels', (_, query) => youtube.findChannels(query));
 
 // IPC: window:restore-bounds  (called on session restore; size only, no position)
 ipcMain.handle('window:restore-bounds', (_, bounds) => {

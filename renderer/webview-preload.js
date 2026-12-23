@@ -26,7 +26,19 @@
 // window.chrome, or the OS version — those are already correct, and faking them
 // creates inconsistencies detection scripts flag.
 
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
+
+// Tell the app when the mouse moves over this page, so it can show the box's
+// controls and hide them again once the mouse rests. Pages can't see this.
+if (process.isMainFrame) {
+  let last = 0;
+  window.addEventListener('mousemove', () => {
+    const now = Date.now();
+    if (now - last < 250) return;
+    last = now;
+    ipcRenderer.sendToHost('pointer-activity');
+  }, { capture: true, passive: true });
+}
 const { identityFor, chromeUserAgent, firefoxUserAgent } = require('./browser-identity');
 
 // Google sign-in rejects embedded Chromium outright, so there we present a

@@ -1,8 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  platform: process.platform,
+
   // --- Session ---
-  sessionExists: () => ipcRenderer.invoke('session:exists'),
   loadSession:   () => ipcRenderer.invoke('session:load'),
   saveSession:   (data) => ipcRenderer.invoke('session:save', data),
 
@@ -13,6 +14,9 @@ contextBridge.exposeInMainWorld('api', {
   // --- Main → Renderer events ---
   onFullscreenChange: (cb) => {
     ipcRenderer.on('window:fullscreen-changed', (_, isFullscreen) => cb(isFullscreen));
+  },
+  onShortcut: (cb) => {
+    ipcRenderer.on('app:shortcut', (_, shortcut) => cb(shortcut));
   },
   onBeforeQuit: (cb) => {
     ipcRenderer.on('app:before-quit', () => cb());
@@ -28,7 +32,15 @@ contextBridge.exposeInMainWorld('api', {
   // Restore window size / fullscreen on session load.
   restoreWindowBounds: (bounds) => ipcRenderer.invoke('window:restore-bounds', bounds),
 
-  // --- Preferences (sites list; persists independently of session) ---
+  // --- Export and import files ---
+  exportFile: (defaultName, data) => ipcRenderer.invoke('file:export', defaultName, data),
+  importFile: () => ipcRenderer.invoke('file:import'),
+
+  // --- YouTube channels ---
+  checkLive:    (channelId) => ipcRenderer.invoke('youtube:check-live', channelId),
+  findChannels: (query)     => ipcRenderer.invoke('youtube:find-channels', query),
+
+  // --- Preferences (including favorites and walls; persists independently of session) ---
   loadPrefs: ()       => ipcRenderer.invoke('prefs:load'),
   savePrefs: (data)   => ipcRenderer.invoke('prefs:save', data),
 });

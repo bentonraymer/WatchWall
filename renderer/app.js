@@ -1,4 +1,6 @@
-// app.js — renderer process
+// app.js — renderer process: layouts, session, preferences and boxes.
+// Loaded first; streams.js (channels, walls) and ui.js (dock, panels, startup)
+// share its scope.
 
 const gridArea  = document.getElementById('grid-area');
 const gridStage = document.getElementById('grid-stage');
@@ -77,7 +79,7 @@ LAYOUT_DEFS['mixed-14'] = makeMixedDef('Mixed Grid 5+5+4', [5, 5, 4]);
 // 2-box stacked: large primary on top, small secondary centred below it.
 LAYOUT_DEFS['main-top-1'] = makeSplitDef('Large Top + Small Bottom', 'y', 1);
 
-// Equal pyramid: primary centered on top, two secondaries filling the bottom.
+// Equal pyramid: one box centered on top, two filling the bottom.
 //
 // Uses 4 equal columns so each box spans exactly 2 of them → all three boxes
 // are the same width and (via aspect-ratio: 16/9) the same height.
@@ -85,15 +87,15 @@ LAYOUT_DEFS['main-top-1'] = makeSplitDef('Large Top + Small Bottom', 'y', 1);
 // column gaps separates boxes (see `colGaps`).
 LAYOUT_DEFS['pyramid-3'] = {
   label: 'Equal',
-  hasPrimarySlot: true,
+  hasPrimarySlot: false,
   gridTemplateColumns: '1fr 1fr 1fr 1fr',
   gridTemplateRows:    '1fr 1fr',
   ratio: 16 / 9,
   colGaps: 1,
   placements: [
-    { col: '2 / span 2', row: '1' },  // primary: center-top
-    { col: '1 / span 2', row: '2' },  // secondary: bottom-left
-    { col: '3 / span 2', row: '2' },  // secondary: bottom-right
+    { col: '2 / span 2', row: '1' },  // center-top
+    { col: '1 / span 2', row: '2' },  // bottom-left
+    { col: '3 / span 2', row: '2' },  // bottom-right
   ],
 };
 
@@ -206,332 +208,38 @@ const DEFAULT_LAYOUT_FOR_COUNT = {
   16: 'equal-4x4',
 };
 
-// ── Session Persistence ───────────────────────────────────
-
-// Collect serialisable state plus current window bounds into one object.
-function buildSessionData(bounds) {
-  return {
-    boxes: state.boxes.map((b) => {
-      const wv = webviewMap.get(b.id);
-      let url = b.url;
-      try { url = wv?.getURL() || b.url; } catch {}
-      return { id: b.id, url, audioOverride: b.audioOverride };
-    }),
-    highlightedBoxId: state.highlightedBoxId,
-    layout: state.layout,
-    splitRatio: state.splitRatio,
-    nextBoxId: state.nextBoxId,
-    overlayActive: state.overlayActive,
-    hotkeysEnabled: state.hotkeysEnabled,
-    window: bounds,
-  };
-}
-
-// False until the user answers the restore prompt (or there is nothing to
-// restore). Until then `state` holds placeholder defaults, and saving them
-// would overwrite the session the user is being asked about.
-let sessionStarted = false;
-
-// Async autosave — used for all triggers except app quit.
-async function saveSession() {
-  if (!sessionStarted) return;
-  try {
-    const bounds = await window.api.getWindowBounds();
-    await window.api.saveSession(buildSessionData(bounds));
-  } catch (e) {
-    console.error('[session] autosave failed:', e);
-  }
-}
-
-// Debounced wrapper for URL-navigation triggers (2 s delay per spec).
-let _urlSaveTimer = null;
-function scheduleUrlSave() {
-  clearTimeout(_urlSaveTimer);
-  _urlSaveTimer = setTimeout(saveSession, 2000);
-}
-
-// ── Startup ───────────────────────────────────────────────
-
-function startFresh() {
-  sessionStarted = true;
-  renderGrid();
-  requestAnimationFrame(resizeStage);
-}
-
-function startWithSession(data) {
-  if (!data || !Array.isArray(data.boxes) || data.boxes.length === 0) {
-    startFresh();
-    return;
-  }
-
-  sessionStarted = true;
-  state.boxes           = data.boxes.map((b) => ({ id: b.id, url: b.url || 'https://www.youtube.com', audioOverride: !!b.audioOverride }));
-  state.highlightedBoxId = data.highlightedBoxId ?? state.boxes[0].id;
-  state.layout          = LAYOUT_DEFS[data.layout] ? data.layout : DEFAULT_LAYOUT_FOR_COUNT[state.boxes.length];
-  state.splitRatio      = (typeof data.splitRatio === 'number')
-    ? Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, data.splitRatio)) : 2 / 3;
-  state.nextBoxId       = data.nextBoxId ?? (Math.max(...state.boxes.map((b) => b.id)) + 1);
-  state.overlayActive   = !!data.overlayActive;
-  state.hotkeysEnabled  = data.hotkeysEnabled !== false; // default true if absent
-
-  renderGrid();
-  requestAnimationFrame(resizeStage);
-
-  // Sync overlay visual state.
-  gridStage.classList.toggle('overlays-active', state.overlayActive);
-  document.getElementById('btn-overlay-toggle').setAttribute('aria-pressed', String(state.overlayActive));
-
-  // Sync settings UI.
-  const _hkBox = document.getElementById('setting-hotkeys');
-  if (_hkBox) _hkBox.checked = state.hotkeysEnabled;
-
-  // Restore window size / fullscreen (best-effort).
-  if (data.window) window.api.restoreWindowBounds(data.window).catch(() => {});
-}
-
-function showRestoreDialog() {
-  document.getElementById('restore-backdrop').classList.add('visible');
-}
-function hideRestoreDialog() {
-  document.getElementById('restore-backdrop').classList.remove('visible');
-}
-
-function openSettings() {
-  document.getElementById('settings-backdrop').classList.add('visible');
-}
-function closeSettings() {
-  document.getElementById('settings-backdrop').classList.remove('visible');
-}
-
-// Rebuilds the sites list inside the Settings dialog.
-function renderSettingsSites() {
-  const list = document.getElementById('settings-sites-list');
-  if (!list) return;
-  list.innerHTML = '';
-
-  if (prefs.sites.length === 0) {
-    const empty = document.createElement('div');
-    empty.style.cssText = 'padding:8px 18px;font-size:12px;color:#484848';
-    empty.textContent = 'No sites added yet.';
-    list.appendChild(empty);
-    return;
-  }
-
-  prefs.sites.forEach((site, i) => {
-    const row = document.createElement('div');
-    row.className = 'settings-site-row';
-
-    const favicon = document.createElement('img');
-    favicon.className = 'settings-site-favicon';
-    favicon.src = faviconUrl(site.url);
-    favicon.alt = '';
-    favicon.onerror = () => { favicon.style.visibility = 'hidden'; };
-
-    const label = document.createElement('span');
-    label.className = 'settings-site-label';
-    label.textContent = hostOf(site.url);
-    label.title = site.url;
-
-    const removeBtn = document.createElement('button');
-    removeBtn.className = 'settings-site-remove';
-    removeBtn.title = 'Remove';
-    removeBtn.textContent = '×';
-    removeBtn.addEventListener('click', () => {
-      prefs.sites.splice(i, 1);
-      savePrefs();
-      renderSettingsSites();
-    });
-
-    row.append(favicon, label, removeBtn);
-    list.appendChild(row);
-  });
-}
-
-// ── URL Popup State ───────────────────────────────────────
-const urlPopup = { targetBoxId: null };
-
-function resolveUrl(raw) {
-  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
-  if (!raw.includes(' ') && raw.includes('.')) return 'https://' + raw;
-  return `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
-}
-
-function openUrlPopup(boxId) {
-  // boxId === null means "new box" mode: submitting creates a box instead of navigating.
-  urlPopup.targetBoxId = boxId;
-  const input = document.getElementById('url-input');
-  if (boxId === null) {
-    input.value = '';
-  } else {
-    const wv = webviewMap.get(boxId);
-    try { input.value = wv ? (wv.getURL() || wv.src || '') : ''; } catch { input.value = ''; }
-  }
-  input.select();
-  document.getElementById('url-popup-backdrop').classList.add('visible');
-  input.focus();
-}
-
-function closeUrlPopup() {
-  document.getElementById('url-popup-backdrop').classList.remove('visible');
-  urlPopup.targetBoxId = null;
-}
-
-function submitUrl() {
-  const raw = document.getElementById('url-input').value.trim();
-  if (raw) {
-    const resolved = resolveUrl(raw);
-    if (urlPopup.targetBoxId === null) {
-      // New-box mode: create a box with the entered URL.
-      addBox(resolved);
-    } else {
-      const wv = webviewMap.get(urlPopup.targetBoxId);
-      if (wv) wv.src = resolved;
-    }
-  }
-  closeUrlPopup();
-}
-
-// ── Preferences ──────────────────────────────────────────
-// Persisted independently of session so sites survive "Start Fresh".
-const DEFAULT_SITES = [
-  { url: 'https://www.youtube.com' },
-  { url: 'https://www.twitch.tv' },
-  { url: 'https://www.netflix.com' },
-  { url: 'https://www.disneyplus.com' },
-  { url: 'https://www.espn.com' },
-];
-
-const prefs = {
-  sites: DEFAULT_SITES.map((s) => ({ ...s })),
-  highlightColor:   '#3ea6ff',
-  highlightEnabled: true,
-  bgColor:          '#0f0f0f', // app background + letterbox colour
-  menuPosition: 'bottom',   // 'bottom' | 'top' | 'left' | 'right'
-  menuPinned:   false,      // true = always visible, false = hover to reveal
-  boxGap:           0,     // px gap between grid cells (0–20)
-  boxOuterGap:      false, // true = extend box gap to the outer grid edges
-  boxCornerRadius:  0,     // % border-radius on each box (0–20)
-  boxViewportWidth: 1920, // virtual px width webviews render at; 0 = auto (fills box)
-};
-
-async function savePrefs() {
-  try {
-    await window.api.savePrefs({
-      sites:            prefs.sites,
-      highlightColor:   prefs.highlightColor,
-      highlightEnabled: prefs.highlightEnabled,
-      bgColor:          prefs.bgColor,
-      menuPosition:     prefs.menuPosition,
-      menuPinned:       prefs.menuPinned,
-      boxGap:           prefs.boxGap,
-      boxOuterGap:      prefs.boxOuterGap,
-      boxCornerRadius:  prefs.boxCornerRadius,
-      boxViewportWidth: prefs.boxViewportWidth,
-    });
-  } catch {}
-}
-
-// Applies the current highlight preference to the CSS custom property.
-// Setting --highlight-color to 'transparent' effectively disables the border
-// without needing extra CSS rules.
-function applyHighlightStyle() {
-  const color = prefs.highlightEnabled ? prefs.highlightColor : 'transparent';
-  document.documentElement.style.setProperty('--highlight-color', color);
-}
-
-// Apply defaults immediately (before prefs file is loaded) so the first
-// render uses the right color.
-applyHighlightStyle();
-
-const DEFAULT_BG_COLOR = '#0f0f0f';
-
-function applyBgColor() {
-  document.documentElement.style.setProperty('--app-bg', prefs.bgColor || DEFAULT_BG_COLOR);
-}
-applyBgColor();
-
-// Applies box gap and border-radius from prefs to CSS custom properties.
-// Safe to call at any time — only touches :root CSS variables.
-function applyBoxStyles() {
-  const gap      = Number.isFinite(prefs.boxGap)          ? Math.max(0, Math.min(20, prefs.boxGap))         : 0;
-  const radius   = Number.isFinite(prefs.boxCornerRadius) ? Math.max(0, Math.min(20, prefs.boxCornerRadius)) : 0;
-  const outerGap = prefs.boxOuterGap ? gap + 'px' : '0px';
-  document.documentElement.style.setProperty('--box-gap',        gap + 'px');
-  document.documentElement.style.setProperty('--box-outer-gap',  outerGap);
-  document.documentElement.style.setProperty('--box-corner-pct', radius);
-}
-
-applyBoxStyles();
-
-// Applies the menu position and pin preference to the DOM.
-// Sets data-menu-pos on <body> (drives all CSS position rules) and the
-// menu-pinned class (drives always-visible override).
-// When pinned, measures the menu's rendered size and adds matching padding
-// to #grid-area so the grid never slides under the menu.
-function applyMenuSettings() {
-  const pos    = prefs.menuPosition || 'bottom';
-  const pinned = !!prefs.menuPinned;
-
-  document.body.dataset.menuPos = pos;
-  document.body.classList.toggle('menu-pinned', pinned);
-
-  // Clear any previously applied padding first.
-  gridArea.style.paddingTop    = '';
-  gridArea.style.paddingBottom = '';
-  gridArea.style.paddingLeft   = '';
-  gridArea.style.paddingRight  = '';
-
-  if (pinned) {
-    // Measure after the browser has applied the pinned styles (next frame).
-    requestAnimationFrame(() => {
-      const menu = document.getElementById('window-hover-menu');
-      const rect = menu.getBoundingClientRect();
-      if      (pos === 'bottom') gridArea.style.paddingBottom = rect.height + 'px';
-      else if (pos === 'top')    gridArea.style.paddingTop    = rect.height + 'px';
-      else if (pos === 'left')   gridArea.style.paddingLeft   = rect.width  + 'px';
-      else if (pos === 'right')  gridArea.style.paddingRight  = rect.width  + 'px';
-      resizeStage();
-    });
-  } else {
-    resizeStage();
-  }
-}
-
-// Apply the position attribute immediately so CSS is correct from first paint.
-// The full applyMenuSettings() (which calls resizeStage and needs state) runs
-// later in DOMContentLoaded once state is initialised.
-document.body.dataset.menuPos = prefs.menuPosition || 'bottom';
-
-// Returns the hostname without "www." for display labels.
-function hostOf(url) {
-  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
-}
-
-// Google's favicon CDN — reliable 64 px PNGs for any domain.
-function faviconUrl(url) {
-  try {
-    const host = new URL(url).hostname;
-    return `https://www.google.com/s2/favicons?domain=${host}&sz=64`;
-  } catch { return ''; }
-}
-
 // ── State ────────────────────────────────────────────────
+// A box:
+//   id       number shown on it and used by the number keys (always 1..n)
+//   url      where it started; the live address comes from the webview
+//   audio    'auto' (sound only while selected), 'on' or 'off'
+//   channel  { id, name } of the YouTube channel being watched, or null
+//   live     whether that is a live stream
+//   videoId  the YouTube video being watched, or null
+//   filled   whether the video fills the box (the page's fullscreen mode)
+//   title    page title
+//   el, wv, shadow   its elements
+const MAX_BOXES = 16;
+const HOME_URL  = 'https://www.youtube.com';
+
 const state = {
-  boxes: [
-    { id: 1, url: 'https://www.youtube.com', audioOverride: false },
-    { id: 2, url: 'https://www.youtube.com', audioOverride: false },
-  ],
+  boxes: [],
   highlightedBoxId: 1,
   layout: 'equal-2',
-  nextBoxId: 3,
-  overlayActive: false,
   hotkeysEnabled: true,
   splitRatio: 2 / 3,
+  wallId: null,           // saved wall this session was opened from
 };
 
-// Webview DOM nodes keyed by box ID — stored separately from state
-// so they can be reparented without being destroyed.
-const webviewMap = new Map(); // Map<boxId, HTMLWebViewElement>
+const boxById = (id) => state.boxes.find((b) => b.id === id);
+
+function isWebUrl(url) {
+  try { return ['http:', 'https:'].includes(new URL(url).protocol); } catch { return false; }
+}
+
+const CHANNEL_ID = /^UC[\w-]{22}$/;
+const cleanChannel = (c) =>
+  CHANNEL_ID.test(c?.id) ? { id: c.id, name: String(c.name || 'YouTube channel').slice(0, 100) } : null;
 
 // Holds the updateWebviewScale closure for every live box.
 // Called all at once when prefs.boxViewportWidth changes so every webview
@@ -548,37 +256,252 @@ const VIEWPORT_NOTCHES = [0, 480, 768, 1024, 1280, 1440, 1920];
 // a smaller page the video is centred partly outside the box.
 const MIN_AUTO_VIEWPORT = 480;
 
-// ── Stage Sizing ──────────────────────────────────────────
-const MENU_BAR_HEIGHT = 0; // top bar removed; grid-area fills the full window
+// How long a box must keep its size before its page is resized to match.
+const RESIZE_SETTLE_MS = 200;
 
-// Space available to the stage, and the gap settings that apply inside it.
-function stageMetrics() {
-  // Subtract any padding reserved for a pinned menu bar so the stage never
-  // slides underneath it.  getComputedStyle reads back whatever was set by
-  // applyMenuSettings() (or 0 when unpinned).
-  const cs     = getComputedStyle(gridArea);
-  const availW = (gridArea.clientWidth  - parseFloat(cs.paddingLeft)  - parseFloat(cs.paddingRight))
-                 || window.innerWidth;
-  const availH = (gridArea.clientHeight - parseFloat(cs.paddingTop)   - parseFloat(cs.paddingBottom))
-                 || (window.innerHeight - MENU_BAR_HEIGHT);
-
-  // Outer-gap padding lives inside #grid-stage (box-sizing: border-box), so
-  // it reduces the space available to the grid cells.  Read directly from prefs
-  // (same source of truth as the CSS variable) to avoid any computed-style
-  // timing issues.  Padding is added back to get the total stage size.
-  const gap      = Math.max(0, Math.min(20, prefs.boxGap));
-  const outerGap = prefs.boxOuterGap ? gap : 0;
-  return { availW, availH, gap, outerGap };
+// Returns the hostname without "www." for display labels.
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
 }
 
-function resizeStage() {
-  const def = LAYOUT_DEFS[state.layout];
-  const { availW, availH, gap, outerGap } = stageMetrics();
-  if (!availW || !availH) return;
-  const padW = outerGap * 2;
-  const padH = outerGap * 2;
+// Google's favicon CDN — reliable 64 px PNGs for any domain.
+function faviconUrl(url) {
+  try {
+    const host = new URL(url).hostname;
+    return `https://www.google.com/s2/favicons?domain=${host}&sz=64`;
+  } catch { return ''; }
+}
 
-  gridStage.style.gap = def.split ? '0px' : '';   // '' = --box-gap
+// ── Session Persistence ───────────────────────────────────
+
+function currentUrl(box) {
+  let url = '';
+  try { url = box.wv.getURL(); } catch {}
+  return isWebUrl(url) ? url : box.url;
+}
+
+// The boxes and their arrangement, as stored in sessions and saved walls.
+function captureArrangement() {
+  return {
+    boxes: state.boxes.map((b) => ({
+      id: b.id, audio: b.audio,
+      url: b.live && b.videoId ? watchUrl(b.videoId) : currentUrl(b),
+      channel: b.channel, live: b.live, filled: b.filled,
+      title: b.title,
+    })),
+    highlightedBoxId: state.highlightedBoxId,
+    layout: state.layout,
+    splitRatio: state.splitRatio,
+  };
+}
+
+function buildSessionData(bounds) {
+  return {
+    ...captureArrangement(),
+    wallId: state.wallId,
+    hotkeysEnabled: state.hotkeysEnabled,
+    window: bounds,
+  };
+}
+
+// Replaces every box with a stored arrangement. Returns false if it is unusable.
+function applyArrangement(data) {
+  const boxes = (Array.isArray(data?.boxes) ? data.boxes : [])
+    .filter((b) => isWebUrl(b?.url)).slice(0, MAX_BOXES);
+  if (!boxes.length) return false;
+
+  const selected = Math.max(0, boxes.findIndex((b) => b.id === data.highlightedBoxId));
+  // Older sessions stored `audioOverride: true` for 'on'.
+  const next = boxes.map((b) => newBox(b.url, {
+    audio:   ['auto', 'on', 'off'].includes(b.audio) ? b.audio : b.audioOverride ? 'on' : 'auto',
+    channel: cleanChannel(b.channel),
+    live:    !!b.live,
+    filled:  !!b.filled,
+    title:   typeof b.title === 'string' ? b.title.slice(0, 200) : '',
+  }));
+
+  state.boxes.forEach(destroyBox);
+  state.boxes = next;
+  // Keep the saved numbers if they are a clean 1..n, otherwise number by position.
+  const ids = boxes.map((b) => b.id);
+  const valid = [...ids].sort((a, b) => a - b).every((id, i) => id === i + 1);
+  next.forEach((box, i) => { box.id = valid ? ids[i] : i + 1; });
+  state.highlightedBoxId = next[selected].id;
+  state.layout = COUNT_LAYOUTS[next.length].includes(data.layout)
+    ? data.layout : DEFAULT_LAYOUT_FOR_COUNT[next.length];
+  state.splitRatio = Number.isFinite(data.splitRatio)
+    ? Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, data.splitRatio)) : 2 / 3;
+
+  next.forEach(mountBox);
+  refreshLayout();
+  return true;
+}
+
+// False until the last session has been loaded. Until then `state` is empty,
+// and saving it would overwrite that session.
+let sessionStarted = false;
+
+// Async autosave — used for all triggers except app quit.
+async function saveSession() {
+  if (!sessionStarted) return;
+  try {
+    const bounds = await window.api.getWindowBounds();
+    await window.api.saveSession(buildSessionData(bounds));
+  } catch (e) {
+    console.error('[session] autosave failed:', e);
+  }
+}
+
+// Debounced wrapper for URL-navigation triggers.
+let _urlSaveTimer = null;
+function scheduleUrlSave() {
+  clearTimeout(_urlSaveTimer);
+  _urlSaveTimer = setTimeout(saveSession, 2000);
+}
+
+function startSession(data) {
+  if (data) {
+    if (data.overlayActive) prefs.boxLabels = 'name';   // where older versions kept it
+    state.hotkeysEnabled = data.hotkeysEnabled !== false;
+    state.wallId         = prefs.walls.some((w) => w.id === data.wallId) ? data.wallId : null;
+  }
+  if (!applyArrangement(data)) {
+    applyArrangement({ boxes: [{ id: 1, url: HOME_URL }, { id: 2, url: HOME_URL }], layout: 'equal-2' });
+  }
+  sessionStarted = true;
+  if (data?.window) window.api.restoreWindowBounds(data.window).catch(() => {});
+}
+
+// ── Preferences ──────────────────────────────────────────
+// Persisted independently of the session.
+const DEFAULT_SITES = [
+  { url: 'https://www.youtube.com' },
+  { url: 'https://www.twitch.tv' },
+  { url: 'https://www.netflix.com' },
+  { url: 'https://www.disneyplus.com' },
+  { url: 'https://www.espn.com' },
+];
+const DEFAULT_HIGHLIGHT_COLOR = '#ef4b3f';
+const DEFAULT_BG_COLOR        = '#0f0f0f';
+const PREFS_VERSION           = 2;
+
+const prefs = {
+  sites: DEFAULT_SITES.map((s) => ({ ...s })),
+  favorites: [],            // YouTube channels: { id, name, avatar }
+  recents:   [],            // recently watched channels, newest first; same shape
+  walls:     [],            // { id, name, ...captureArrangement() }
+  highlightColor:   DEFAULT_HIGHLIGHT_COLOR,
+  highlightEnabled: true,
+  bgColor:          DEFAULT_BG_COLOR, // app background + letterbox colour
+  menuPosition: 'bottom',   // dock edge: 'bottom' | 'top' | 'left' | 'right'
+  menuPinned:   false,      // true = dock always visible (reserves space for it)
+  boxLabels:    'none',     // shown on idle boxes: 'none' | 'number' | 'name' (number and name)
+  boxGap:           0,      // px gap between grid cells (0–20)
+  boxOuterGap:      false,  // true = extend box gap to the outer grid edges
+  boxCornerUnit: 'percent', // 'percent' (bigger boxes get rounder corners) | 'px' (same on every box)
+  boxCornerRadius:  0,      // corner size in 'percent', % of box height (0–20)
+  boxCornerPx:     12,      // corner size in 'px' (0–40)
+  boxViewportWidth: 1920,   // virtual px width webviews render at; 0 = auto (fills box)
+};
+
+async function savePrefs() {
+  try {
+    await window.api.savePrefs({ ...prefs, version: PREFS_VERSION });
+  } catch (e) {
+    console.error('[prefs] save failed:', e);
+  }
+}
+
+// Copies saved values over the defaults, ignoring anything of the wrong type.
+function loadPrefs(data) {
+  if (!data) return;
+  for (const key of Object.keys(prefs)) {
+    const ok = Array.isArray(prefs[key]) ? Array.isArray(data[key]) : typeof data[key] === typeof prefs[key];
+    if (ok) prefs[key] = data[key];
+  }
+  if (!['none', 'number', 'name'].includes(prefs.boxLabels)) prefs.boxLabels = 'none';
+  if (!Object.hasOwn(CORNER_UNITS, prefs.boxCornerUnit)) prefs.boxCornerUnit = 'percent';
+  prefs.sites     = prefs.sites.filter((s) => isWebUrl(s?.url));
+  prefs.favorites = prefs.favorites.filter((c) => CHANNEL_ID.test(c?.id));
+  prefs.recents   = prefs.recents.filter((c) => CHANNEL_ID.test(c?.id));
+  prefs.walls     = prefs.walls.filter((w) => w?.id && w.name && Array.isArray(w.boxes));
+
+  if (!(data.version >= 2)) {
+    if (data.boxRounded === true && data.boxCornerRadius === undefined) prefs.boxCornerRadius = 8;
+    // The old menu bar took space from the wall when pinned; the dock floats.
+    prefs.menuPinned = false;
+    if (prefs.highlightColor === '#3ea6ff') prefs.highlightColor = DEFAULT_HIGHLIGHT_COLOR; // old default
+  }
+}
+
+// Applies the current highlight preference to the CSS custom property.
+// Setting --highlight-color to 'transparent' effectively disables the border
+// without needing extra CSS rules.
+function applyHighlightStyle() {
+  const color = prefs.highlightEnabled ? prefs.highlightColor : 'transparent';
+  document.documentElement.style.setProperty('--highlight-color', color);
+}
+
+// Apply defaults immediately (before prefs file is loaded) so the first
+// render uses the right color.
+applyHighlightStyle();
+
+function applyBgColor() {
+  document.documentElement.style.setProperty('--app-bg', prefs.bgColor || DEFAULT_BG_COLOR);
+}
+applyBgColor();
+
+// The corner setting in use: a share of the box's height, or a fixed size.
+const CORNER_UNITS = {
+  percent: { key: 'boxCornerRadius', max: 20 },
+  px:      { key: 'boxCornerPx',     max: 40 },
+};
+const cornerSetting = () => CORNER_UNITS[prefs.boxCornerUnit];
+
+// CSS border-radius for the boxes. A percentage applies to width and height
+// separately, so on a 16:9 box the width's share is 9/16 of the height's to
+// keep the corners circular.
+function cornerRadius() {
+  const { key, max } = cornerSetting();
+  const value = Math.max(0, Math.min(max, prefs[key] || 0));
+  return prefs.boxCornerUnit === 'px' ? `${value}px` : `${value * 9 / 16}% / ${value}%`;
+}
+
+// Applies box gap and border-radius from prefs to CSS custom properties.
+// Safe to call at any time — only touches :root CSS variables.
+function applyBoxStyles() {
+  const gap      = Number.isFinite(prefs.boxGap)          ? Math.max(0, Math.min(20, prefs.boxGap))         : 0;
+  const outerGap = prefs.boxOuterGap ? gap + 'px' : '0px';
+  document.documentElement.style.setProperty('--box-gap',        gap + 'px');
+  document.documentElement.style.setProperty('--box-outer-gap',  outerGap);
+  document.documentElement.style.setProperty('--box-radius', cornerRadius());
+}
+
+applyBoxStyles();
+
+// Applies the dock's edge and pin preference. The stage makes room for a pinned
+// dock, see dockReserve().
+function applyMenuSettings() {
+  document.body.dataset.menuPos = prefs.menuPosition || 'bottom';
+  document.body.classList.toggle('menu-pinned', !!prefs.menuPinned);
+  resizeStage();
+}
+
+// ── Stage Sizing ──────────────────────────────────────────
+// Space available to the stage once `reserve` px are kept free for the dock, and
+// the gap settings that apply inside it.
+function stageMetrics(reserve) {
+  const gap      = Math.max(0, Math.min(20, prefs.boxGap));
+  const outerGap = prefs.boxOuterGap ? gap : 0;   // padding inside #grid-stage
+  const onSide   = ['left', 'right'].includes(prefs.menuPosition);
+  const availW   = (gridArea.clientWidth  || window.innerWidth)  - (onSide ? reserve : 0);
+  const availH   = (gridArea.clientHeight || window.innerHeight) - (onSide ? 0 : reserve);
+  return { availW, availH, gap, outerGap, effW: availW - 2 * outerGap, effH: availH - 2 * outerGap };
+}
+
+// The largest stage that fits: its size, and any grid tracks that depend on it.
+function stageSize(def, ratio, { gap, outerGap, effW, effH }) {
+  const pad = outerGap * 2;
 
   if (def.mixedRows) {
     // A row of n boxes has height 9/16 · (W − (n−1)·gap) / n. Use the widest
@@ -588,43 +511,70 @@ function resizeStage() {
     const rowGaps   = (rows.length - 1) * gap;
     const perPx     = rows.reduce((sum, n) => sum + 9 / (16 * n), 0);
     const atZero    = rows.reduce((sum, n) => sum + rowHeight(n, 0), 0);
-    const Wc = Math.min(availW - padW, (availH - padH - rowGaps - atZero) / perPx);
+    const Wc = Math.min(effW, (effH - rowGaps - atZero) / perPx);
     const heights = rows.map((n) => Math.max(1, rowHeight(n, Wc)));
-    gridStage.style.gridTemplateRows = heights.map((h) => `${h}px`).join(' ');
-    gridStage.style.width  = `${Wc + padW}px`;
-    gridStage.style.height = `${heights.reduce((a, b) => a + b, 0) + rowGaps + padH}px`;
-  } else if (def.split) {
-    const geo    = splitGeometry(def.split, state.splitRatio, availW - padW, availH - padH, gap);
-    const tracks = splitTracks(def.split, geo, gap);
-    const isX    = def.split.axis === 'x';
-    gridStage.style.gridTemplateColumns = tracks.columns;
-    gridStage.style.gridTemplateRows    = tracks.rows;
-    gridStage.style.width  = `${(isX ? geo.main : geo.cross) + padW}px`;
-    gridStage.style.height = `${(isX ? geo.cross : geo.main) + padH}px`;
-  } else {
-    const colParts = (def.gridTemplateColumns || '1fr').trim().split(/\s+/);
-    const rowParts = (def.gridTemplateRows    || '1fr').trim().split(/\s+/);
-    const cols     = colParts.length;
-    const rows     = rowParts.length;
-    const gapH     = (def.colGaps ?? cols - 1) * gap;   // total px consumed by column gaps
-    const gapV     = (rows - 1) * gap;   // total px consumed by row gaps
-
-    // Effective area available to cell content (excludes outer padding).
-    const effW = availW - padW;
-    const effH = availH - padH;
-
-    // The ratio is defined over the net cell area:
-    //   ratio = (Wc − gapH) / (Hc − gapV)
-    // so we solve for the largest (Wc, Hc) pair that fits effW × effH.
-    const { ratio } = def;
-    const Hc = Math.min(effH, (effW - gapH) / ratio + gapV);
-    const Wc = ratio * (Hc - gapV) + gapH;
-
-    gridStage.style.width  = `${Wc + padW}px`;
-    gridStage.style.height = `${Hc + padH}px`;
+    return {
+      width:  Wc + pad,
+      height: heights.reduce((a, b) => a + b, 0) + rowGaps + pad,
+      rows:   heights.map((h) => `${h}px`).join(' '),
+    };
   }
 
-  updateSplitDivider();
+  if (def.split) {
+    const geo = splitGeometry(def.split, ratio, effW, effH, gap);
+    const isX = def.split.axis === 'x';
+    return {
+      width:  (isX ? geo.main : geo.cross) + pad,
+      height: (isX ? geo.cross : geo.main) + pad,
+      ...splitTracks(def.split, geo, gap),
+      geo,
+    };
+  }
+
+  const cols = def.gridTemplateColumns.split(' ').length;
+  const rows = def.gridTemplateRows.split(' ').length;
+  const gapH = (def.colGaps ?? cols - 1) * gap;   // total px consumed by column gaps
+  const gapV = (rows - 1) * gap;                  // total px consumed by row gaps
+  // The ratio is defined over the net cell area:
+  //   ratio = (Wc − gapH) / (Hc − gapV)
+  // so we solve for the largest (Wc, Hc) pair that fits effW × effH.
+  const Hc = Math.min(effH, (effW - gapH) / def.ratio + gapV);
+  return { width: def.ratio * (Hc - gapV) + gapH + pad, height: Hc + pad };
+}
+
+// Px to keep free on the dock's edge so a pinned dock covers no box. The stage
+// is centred in what is left, so if there is enough empty space beside it this
+// is 0 and nothing moves; otherwise the stage moves only as far as it has to,
+// and shrinks only once there is no empty space left.
+const DOCK_MARGIN = 6;   // matches the dock's distance from the edge in styles.css
+function dockReserve(def, ratio) {
+  if (!prefs.menuPinned) return 0;
+  const dock   = document.getElementById('dock');
+  const onSide = ['left', 'right'].includes(prefs.menuPosition);
+  const all    = stageMetrics(0);
+  const need   = (onSide ? dock.offsetWidth : dock.offsetHeight) + 2 * DOCK_MARGIN - all.outerGap;
+  const size   = stageSize(def, ratio, all);
+  const empty  = onSide ? all.availW - size.width : all.availH - size.height;
+  return Math.max(0, Math.min(need, 2 * need - empty));
+}
+
+function resizeStage() {
+  const def     = LAYOUT_DEFS[state.layout];
+  const reserve = dockReserve(def, state.splitRatio);
+  const metrics = stageMetrics(reserve);
+  if (metrics.availW <= 0 || metrics.availH <= 0) return;
+  const size = stageSize(def, state.splitRatio, metrics);
+
+  for (const edge of ['top', 'bottom', 'left', 'right']) {
+    gridArea.style.setProperty(`padding-${edge}`, edge === prefs.menuPosition ? `${reserve}px` : '0px');
+  }
+  gridStage.style.gap = def.split ? '0px' : '';   // '' = --box-gap
+  if (size.columns) gridStage.style.gridTemplateColumns = size.columns;
+  if (size.rows)    gridStage.style.gridTemplateRows    = size.rows;
+  gridStage.style.width  = `${size.width}px`;
+  gridStage.style.height = `${size.height}px`;
+
+  updateSplitDivider(size.geo, metrics);
 }
 
 new ResizeObserver(resizeStage).observe(gridArea);
@@ -632,37 +582,37 @@ new ResizeObserver(resizeStage).observe(gridArea);
 // ── Split Divider ─────────────────────────────────────────
 // Centres the draggable divider in the gap after the primary box.
 // Called at the end of resizeStage() so it always matches the current sizes.
-function updateSplitDivider() {
+function updateSplitDivider(geo, { gap, outerGap }) {
   const divider = document.getElementById('split-divider');
-  if (!divider) return;
-
-  const { split } = LAYOUT_DEFS[state.layout];
-  if (!split) {
+  if (!geo) {
     divider.className = '';
     return;
   }
-
-  const { availW, availH, gap, outerGap } = stageMetrics();
-  const geo = splitGeometry(split, state.splitRatio, availW - 2 * outerGap, availH - 2 * outerGap, gap);
   const pos = `${outerGap + geo.primary + gap / 2}px`;
-  const isX = split.axis === 'x';
+  const isX = LAYOUT_DEFS[state.layout].split.axis === 'x';
   divider.className  = isX ? 'split-divider--vertical' : 'split-divider--horizontal';
   divider.style.left = isX ? pos : '';
   divider.style.top  = isX ? '' : pos;
 }
 
-// Returns the split ratio that puts the divider at `offset` px from the centre
-// of the available area. The stage is centred there and changes size with the
-// ratio; the divider's offset only ever grows with it, so bisect.
-function splitRatioAt(split, offset) {
-  const { availW, availH, gap, outerGap } = stageMetrics();
-  const at = (ratio) =>
-    splitGeometry(split, ratio, availW - 2 * outerGap, availH - 2 * outerGap, gap);
+// Returns the split ratio that puts the divider at `target` px from the left or
+// top of the grid area. The stage changes size and place with the ratio, but
+// the divider only ever moves the same way as it, so bisect.
+function splitRatioAt(target) {
+  const def = LAYOUT_DEFS[state.layout];
+  const isX = def.split.axis === 'x';
+  const at  = (ratio) => {
+    const reserve = dockReserve(def, ratio);
+    const m       = stageMetrics(reserve);
+    const { geo, width, height } = stageSize(def, ratio, m);
+    const before  = prefs.menuPosition === (isX ? 'left' : 'top') ? reserve : 0;
+    const start   = before + (isX ? m.availW - width : m.availH - height) / 2;
+    return { divider: start + m.outerGap + geo.primary + m.gap / 2, ratio: geo.ratio };
+  };
   let lo = SPLIT_MIN, hi = SPLIT_MAX;
   for (let i = 0; i < 20; i++) {
     const mid = (lo + hi) / 2;
-    const geo = at(mid);
-    if (geo.primary + gap / 2 - geo.main / 2 < offset) lo = mid; else hi = mid;
+    if (at(mid).divider < target) lo = mid; else hi = mid;
   }
   return Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, at((lo + hi) / 2).ratio));
 }
@@ -671,7 +621,7 @@ function splitRatioAt(split, offset) {
 // Must be called after DOMContentLoaded.
 function initSplitDivider() {
   const divider = document.getElementById('split-divider');
-  const capture = document.getElementById('split-drag-capture');
+  const capture = document.getElementById('drag-cover');
   if (!divider) return;
 
   let dragging  = false;
@@ -711,12 +661,10 @@ function initSplitDivider() {
   document.addEventListener('mousemove', (e) => {
     if (!dragging) return;
 
-    // The stage is centred in the grid area, so its centre doesn't move.
-    const rect     = gridStage.getBoundingClientRect();
-    const offset   = dragSplit.axis === 'x'
-      ? e.clientX - grabDelta - (rect.left + rect.width / 2)
-      : e.clientY - grabDelta - (rect.top + rect.height / 2);
-    const newRatio = splitRatioAt(dragSplit, offset);
+    const rect     = gridArea.getBoundingClientRect();
+    const newRatio = splitRatioAt(dragSplit.axis === 'x'
+      ? e.clientX - grabDelta - rect.left
+      : e.clientY - grabDelta - rect.top);
     if (Math.abs(newRatio - state.splitRatio) > 0.0005) {
       state.splitRatio = newRatio;
       resizeStage();
@@ -738,65 +686,64 @@ function applyGridLayout() {
   if (def.gridTemplateColumns) gridStage.style.gridTemplateColumns = def.gridTemplateColumns;
   if (def.gridTemplateRows)    gridStage.style.gridTemplateRows    = def.gridTemplateRows;
 
-  if (def.split || def.placements) {
-    // Assign explicit grid positions based on current state.boxes order.
-    // Sidebar/bottom: placements[0] = primary cell, placements[i>0] = secondary.
-    // Mixed grids: placements cover every cell in row-by-row order.
-    state.boxes.forEach((box, i) => {
-      const el = gridStage.querySelector(`.box[data-box-id="${box.id}"]`);
-      if (!el) return;
-      const p = def.split ? splitPlacement(def.split, i) : def.placements[i];
-      el.style.gridColumn = p ? p.col : '';
-      el.style.gridRow    = p ? p.row : '';
-      el.style.width      = p?.width ?? '';
-      el.style.marginLeft = p?.marginLeft ?? '';
-    });
-  } else {
-    // Equal grids: clear explicit placement so auto-placement (DOM order) applies.
-    gridStage.querySelectorAll('.box').forEach((el) => {
-      el.style.gridColumn = '';
-      el.style.gridRow    = '';
-      el.style.width      = '';
-      el.style.marginLeft = '';
-    });
-  }
+  state.boxes.forEach((box, i) => {
+    const p = placementFor(def, i);
+    for (const { style } of [box.el, box.shadow]) {
+      style.gridColumn = p.col;
+      style.gridRow    = p.row;
+      style.width      = p.width ?? '';
+      style.marginLeft = p.marginLeft ?? '';
+    }
+  });
 }
 
-// ── Layout Picker ─────────────────────────────────────────
-// Rebuilds the bottom-bar layout picker to match the current box count.
-function updateLayoutPicker() {
-  const validIds = COUNT_LAYOUTS[state.boxes.length] ?? ['full'];
-  const html = validIds
-    .map((id) => `<option value="${id}">${LAYOUT_DEFS[id].label}</option>`)
-    .join('');
-
-  const picker = document.getElementById('layout-picker');
-  picker.innerHTML = html;
-  picker.value = state.layout;
+// Where state.boxes[i] goes. In Main + N layouts, index 0 is the primary box.
+function placementFor(def, i) {
+  if (def.split)      return splitPlacement(def.split, i);
+  if (def.placements) return def.placements[i];
+  const cols = def.gridTemplateColumns.split(' ').length;
+  return { col: String((i % cols) + 1), row: String(Math.floor(i / cols) + 1) };
 }
 
-// ── Set Layout ────────────────────────────────────────────
-// Switches to a new layout without changing box count.
-// If switching to a Main+N layout, moves the highlighted box to slot 0.
-function setLayout(layoutId) {
-  if (!LAYOUT_DEFS[layoutId]) return;
-  state.layout = layoutId;
+// Re-applies everything that depends on which boxes exist and their order.
+function refreshLayout() {
   ensurePrimarySlot();
   applyGridLayout();
   resizeStage();
-  updateLayoutPicker();
+  applyHighlight();
+  applyMuteStates();
+  updateDock();
+}
+
+// Switches to a new layout without changing box count.
+function setLayout(layoutId) {
+  if (!LAYOUT_DEFS[layoutId]) return;
+  state.layout = layoutId;
+  refreshLayout();
   saveSession();
 }
 
 // If the current layout has a primary slot, swap state.boxes[0] with
 // the highlighted box so it occupies the primary position.
 function ensurePrimarySlot() {
-  const def = LAYOUT_DEFS[state.layout];
-  if (!def.hasPrimarySlot) return;
+  if (!LAYOUT_DEFS[state.layout].hasPrimarySlot) return;
   const idx = state.boxes.findIndex((b) => b.id === state.highlightedBoxId);
-  if (idx > 0) {
-    [state.boxes[0], state.boxes[idx]] = [state.boxes[idx], state.boxes[0]];
+  if (idx > 0) swapPositions(0, idx);
+}
+
+function swapPositions(i, j) {
+  [state.boxes[i], state.boxes[j]] = [state.boxes[j], state.boxes[i]];
+}
+
+// Pick the best layout for a new box count by preserving the current family
+// (sidebar-, bottom-, equal-, pyramid-, etc.). Falls back to the default.
+function nextLayoutForCount(newCount) {
+  const prefix = (state.layout || '').match(/^([a-z-]+)/)?.[1];
+  if (prefix) {
+    const same = (COUNT_LAYOUTS[newCount] || []).find((k) => k.startsWith(prefix));
+    if (same) return same;
   }
+  return DEFAULT_LAYOUT_FOR_COUNT[newCount];
 }
 
 // ── Fullscreen Override (injected into each webview) ──────
@@ -848,6 +795,14 @@ const FULLSCREEN_OVERRIDE = `(function() {
   document.addEventListener('yt-navigate-finish', function() {
     if (fakeEl) { chatHandled = null; collapseChat(); }
   });
+
+  // YouTube sizes the video with a script that runs a moment after a resize.
+  // While it fills the box, keep it filled with CSS instead, so it never lags.
+  const fillStyle = document.createElement('style');
+  fillStyle.textContent =
+    '.html5-video-player.ytp-fullscreen .html5-video-container{position:absolute!important;inset:0!important;width:100%!important;height:100%!important}' +
+    '.html5-video-player.ytp-fullscreen .html5-main-video{left:0!important;top:0!important;width:100%!important;height:100%!important;object-fit:contain!important}';
+  document.documentElement.append(fillStyle);
 
   function enter(el) {
     if (fakeEl === el) return;
@@ -929,10 +884,60 @@ const FULLSCREEN_OVERRIDE = `(function() {
     Object.defineProperty(document, p, { get: () => null, configurable: true });
 })();`;
 
-// ── Box Creation ─────────────────────────────────────────
+// ── Boxes ────────────────────────────────────────────────
+function newBox(url, fields = {}) {
+  return {
+    id: 0, url, audio: 'auto', channel: null, live: false, videoId: null,
+    filled: false, title: '', el: null, wv: null, ...fields,
+  };
+}
+
+function mountBox(box) {
+  // The shadow is its own element so it falls behind every box, not on neighbours.
+  box.shadow = document.createElement('div');
+  box.shadow.className = 'box-shadow';
+  gridStage.append(box.shadow, createBox(box));
+  watchBox(box);   // streams.js
+}
+
+function destroyBox(box) {
+  webviewScaleUpdaters.delete(box.updateScale);
+  box.el?.remove();
+  box.shadow?.remove();
+  box.el = box.wv = box.shadow = null;
+}
+
+// A picture of what a webview shows now, or null if that isn't possible soon.
+// Protected (DRM) video comes out black in pictures, so those pages get none.
+async function stillOf(wv) {
+  const take = async () => {
+    const isProtected = await wv.executeJavaScript(
+      `[...document.querySelectorAll('video')].some((v) => v.mediaKeys)`);
+    if (isProtected) return null;
+    const img = new Image();
+    img.className = 'box-still';
+    img.src = (await wv.capturePage()).toDataURL();
+    await img.decode();
+    return img;
+  };
+  try { return await Promise.race([take(), sleep(400).then(() => null)]); } catch { return null; }
+}
+
+// Resolves once the page has drawn itself at its new width, or after 400 ms.
+async function pageRedrawn(wv, width) {
+  const drawn = `new Promise((done) => {
+    const check = () => Math.abs(innerWidth - ${width}) <= 1
+      ? requestAnimationFrame(() => requestAnimationFrame(() => done(true)))
+      : requestAnimationFrame(check);
+    check();
+  })`;
+  try { await Promise.race([wv.executeJavaScript(drawn), sleep(400)]); } catch {}
+  await new Promise(requestAnimationFrame);
+}
+
 function createBox(box) {
   const wrapper = document.createElement('div');
-  wrapper.classList.add('box');
+  wrapper.className = 'box';
   wrapper.dataset.boxId = box.id;
 
   const wv = document.createElement('webview');
@@ -941,10 +946,12 @@ function createBox(box) {
   // the main process via the 'will-attach-webview' handler (see main/main.js).
   wv.src = box.url;
 
+  box.el = wrapper;
+  box.wv = wv;
+
   wv.addEventListener('dom-ready', () => {
     wv.executeJavaScript(FULLSCREEN_OVERRIDE).catch(() => {});
-    wv.setAudioMuted(box.id !== state.highlightedBoxId && !box.audioOverride);
-    updateNavButtons();
+    applyMuteStates();
   });
 
   // Safety net for macOS: if any fullscreen request bypasses the JS patches
@@ -958,702 +965,161 @@ function createBox(box) {
   });
 
   // Debounced URL autosave on every navigation (full-page and SPA).
-  // Also refreshes the back/forward button disabled state.
-  wv.addEventListener('did-navigate',         () => { scheduleUrlSave(); updateNavButtons(); });
-  wv.addEventListener('did-navigate-in-page', () => { scheduleUrlSave(); updateNavButtons(); });
+  wv.addEventListener('did-navigate',         scheduleUrlSave);
+  wv.addEventListener('did-navigate-in-page', scheduleUrlSave);
 
   // Click guard: transparent overlay on unhighlighted boxes captures the
   // click so YouTube doesn't see it (and won't pause). CSS sets
   // pointer-events:none on the highlighted box so its clicks pass through.
   const guard = document.createElement('div');
-  guard.classList.add('box-click-guard');
-  guard.addEventListener('click', () => highlightBox(box.id));
+  guard.className = 'box-click-guard';
 
-  // Per-box hover menu (top-center, fades in on hover via CSS).
-  const menu = document.createElement('div');
-  menu.classList.add('box-menu');
+  wrapper.append(wv, guard, createBoxControls(box, guard));   // ui.js
 
-  const btnBack = document.createElement('button');
-  btnBack.classList.add('box-menu-btn', 'box-menu-btn--icon');
-  btnBack.title = 'Back';
-  btnBack.disabled = true;
-  btnBack.innerHTML = `<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2L4 6.5L8 11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  btnBack.addEventListener('click', (e) => { e.stopPropagation(); wv.goBack(); });
+  // Sizes the page inside the box to match prefs.boxViewportWidth.
+  //   > 0  → fixed page width (e.g. 1920 px), scaled to fit the box
+  //   === 0 → Auto: the page is the size of the box, except in boxes narrower
+  //            than MIN_AUTO_VIEWPORT, which scale it down
+  // A page takes a moment to redraw at a new size, which shows as a jump when
+  // boxes swap. So scale the page as it is first, which is instant, and resize
+  // it once the box has settled, behind a still of what it was showing.
+  let pageW = 0, pageH = 0, resizeTimer = null, resizing = null;
+  box.updateScale = () => {
+    const { width, height } = wrapper.getBoundingClientRect();
+    if (!width || !height) return;
+    const fixed = prefs.boxViewportWidth || (width < MIN_AUTO_VIEWPORT ? MIN_AUTO_VIEWPORT : 0);
+    const w = fixed || Math.ceil(width);
+    const h = fixed ? Math.round(fixed * 9 / 16) : Math.ceil(height);
 
-  const btnForward = document.createElement('button');
-  btnForward.classList.add('box-menu-btn', 'box-menu-btn--icon');
-  btnForward.title = 'Forward';
-  btnForward.disabled = true;
-  btnForward.innerHTML = `<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 2L9 6.5L5 11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  btnForward.addEventListener('click', (e) => { e.stopPropagation(); wv.goForward(); });
-
-  const updateNavButtons = () => {
-    btnBack.disabled    = !wv.canGoBack();
-    btnForward.disabled = !wv.canGoForward();
+    const fit = () => {
+      wv.style.transform = pageW === w && !fixed ? '' : `scale(${Math.max(width / pageW, height / pageH)})`;
+    };
+    const resize = () => {
+      pageW = w;
+      pageH = h;
+      wv.style.width  = w + 'px';
+      wv.style.height = h + 'px';
+      fit();
+    };
+    clearTimeout(resizeTimer);
+    resizing = null;
+    if (!pageW) { resize(); return; }
+    fit();
+    if (pageW === w && pageH === h) return;
+    resizeTimer = setTimeout(async () => {
+      const run = resizing = Symbol('resize');
+      const still = await stillOf(wv);
+      if (resizing !== run) return;   // the box changed size again meanwhile
+      if (still) wrapper.insertBefore(still, guard);
+      resize();
+      if (still) {
+        await pageRedrawn(wv, w);
+        still.remove();
+      }
+    }, RESIZE_SETTLE_MS);
   };
-
-  const btnGoToUrl = document.createElement('button');
-  btnGoToUrl.classList.add('box-menu-btn', 'box-menu-btn--icon');
-  btnGoToUrl.title = 'Go to URL';
-  btnGoToUrl.innerHTML = `<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.5 4H4A2.5 2.5 0 0 0 4 9H5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M7.5 4H9A2.5 2.5 0 0 1 9 9H7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M5 6.5H8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
-  btnGoToUrl.addEventListener('click', (e) => { e.stopPropagation(); openUrlPopup(box.id); });
-
-  const btnRefresh = document.createElement('button');
-  btnRefresh.classList.add('box-menu-btn', 'box-menu-btn--icon');
-  btnRefresh.title = 'Refresh';
-  btnRefresh.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`;
-  btnRefresh.addEventListener('click', (e) => { e.stopPropagation(); wv.reload(); });
-
-  const btnHighlight = document.createElement('button');
-  btnHighlight.classList.add('box-menu-btn', 'box-menu-btn--highlight');
-  btnHighlight.textContent = box.id === state.highlightedBoxId ? 'Highlighted' : 'Highlight';
-  btnHighlight.disabled = box.id === state.highlightedBoxId;
-  btnHighlight.addEventListener('click', (e) => { e.stopPropagation(); highlightBox(box.id); });
-
-  const btnAudio = document.createElement('button');
-  btnAudio.classList.add('box-menu-btn', 'box-menu-btn--audio');
-  btnAudio.dataset.boxId = String(box.id);
-  btnAudio.textContent = box.audioOverride ? 'Audio: On' : 'Audio: Auto';
-  btnAudio.addEventListener('click', (e) => { e.stopPropagation(); toggleAudioOverride(box.id); });
-
-  const btnClose = document.createElement('button');
-  btnClose.classList.add('box-menu-btn', 'box-menu-btn--close', 'box-menu-btn--icon');
-  btnClose.title = 'Close';
-  btnClose.innerHTML = `<svg width="11" height="11" viewBox="0 0 11 11" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M1 1l9 9M10 1L1 10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
-  btnClose.disabled = state.boxes.length <= 1;
-  btnClose.addEventListener('click', (e) => { e.stopPropagation(); closeBox(box.id); });
-
-  menu.append(btnBack, btnForward, btnGoToUrl, btnRefresh, btnHighlight, btnAudio, btnClose);
-
-  const overlay = document.createElement('div');
-  overlay.classList.add('box-overlay');
-  overlay.textContent = String(box.id);
-
-  // Audio-override indicator: speaker icon, top-right, only visible when active.
-  const audioIndicator = document.createElement('div');
-  audioIndicator.classList.add('box-audio-indicator');
-  if (box.audioOverride) audioIndicator.classList.add('active');
-  audioIndicator.innerHTML =
-    '<svg width="11" height="11" viewBox="0 0 11 11" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-    '<path d="M1 3.5v4h2l2.5 2.5V1L3 3.5H1z" fill="currentColor"/>' +
-    '<path d="M7.5 2.5a4 4 0 010 6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>' +
-    '</svg>';
-
-  webviewMap.set(box.id, wv);
-  wrapper.appendChild(wv);
-  wrapper.appendChild(guard);
-  wrapper.appendChild(overlay);
-  wrapper.appendChild(audioIndicator);
-  wrapper.appendChild(menu);
-
-  // Scale the webview to match prefs.boxViewportWidth.
-  //   > 0  → fixed virtual viewport (e.g. 1920 px); scale down to fit the box
-  //   === 0 → Auto: webview fills the box exactly (no scaling; site sees the
-  //            real box dimensions, may render mobile/compact layouts), except
-  //            in boxes narrower than MIN_AUTO_VIEWPORT, which scale down
-  // ResizeObserver fires once on mount and again on every box resize.
-  const updateWebviewScale = () => {
-    let vw = prefs.boxViewportWidth;
-    if (vw === 0 && wrapper.clientWidth > 0 && wrapper.clientWidth < MIN_AUTO_VIEWPORT) {
-      vw = MIN_AUTO_VIEWPORT;
-    }
-    if (vw > 0) {
-      const vh = Math.round(vw * 9 / 16);
-      const s  = wrapper.clientWidth / vw;
-      wv.style.width     = vw + 'px';
-      wv.style.height    = vh + 'px';
-      wv.style.transform = s > 0 ? `scale(${s})` : '';
-    } else {
-      wv.style.width     = '100%';
-      wv.style.height    = '100%';
-      wv.style.transform = '';
-    }
-  };
-  webviewScaleUpdaters.add(updateWebviewScale);
-  wrapper._scaleUpdater = updateWebviewScale; // stored for cleanup in closeBox
-  new ResizeObserver(updateWebviewScale).observe(wrapper);
+  webviewScaleUpdaters.add(box.updateScale);
+  new ResizeObserver(box.updateScale).observe(wrapper);
 
   return wrapper;
 }
 
-// ── New Box Picker ────────────────────────────────────────
-function openNewBoxPicker() {
-  if (state.boxes.length >= 16) return;
-  renderNewBoxPicker();
-  document.getElementById('newbox-backdrop').classList.add('visible');
-}
-
-function closeNewBoxPicker() {
-  document.getElementById('newbox-backdrop').classList.remove('visible');
-}
-
-function renderNewBoxPicker() {
-  const grid = document.getElementById('newbox-grid');
-  grid.innerHTML = '';
-
-  if (prefs.sites.length === 0) {
-    const msg = document.createElement('div');
-    msg.className = 'newbox-empty';
-    msg.textContent = 'No sites configured — add some in Settings.';
-    grid.appendChild(msg);
-    return;
-  }
-
-  prefs.sites.forEach((site) => {
-    const btn = document.createElement('button');
-    btn.className = 'site-btn';
-
-    const img = document.createElement('img');
-    img.className = 'site-btn-icon';
-    img.src = faviconUrl(site.url);
-    img.alt = hostOf(site.url);
-    img.onerror = () => {
-      // Replace broken img with a simple SVG globe placeholder
-      const ph = document.createElement('span');
-      ph.className = 'site-btn-icon-fallback';
-      ph.innerHTML = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.4"/><path d="M10 2c0 0-4 3-4 8s4 8 4 8M10 2c0 0 4 3 4 8s-4 8-4 8M2 10h16" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
-      img.replaceWith(ph);
-    };
-
-    const label = document.createElement('span');
-    label.className = 'site-btn-label';
-    label.textContent = hostOf(site.url);
-
-    btn.append(img, label);
-    btn.addEventListener('click', () => {
-      addBox(site.url);
-      closeNewBoxPicker();
-    });
-
-    grid.appendChild(btn);
-  });
-
-  // "Go to URL" — opens the URL popup in new-box mode.
-  const urlBtn = document.createElement('button');
-  urlBtn.className = 'site-btn site-btn--custom';
-
-  const linkIcon = document.createElement('span');
-  linkIcon.className = 'site-btn-icon-fallback';
-  linkIcon.innerHTML =
-    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-    '<path d="M8.5 11.5a4 4 0 005.66 0l2-2a4 4 0 00-5.66-5.66l-1 1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
-    '<path d="M11.5 8.5a4 4 0 00-5.66 0l-2 2a4 4 0 005.66 5.66l1-1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
-    '</svg>';
-
-  const urlLabel = document.createElement('span');
-  urlLabel.className = 'site-btn-label';
-  urlLabel.textContent = 'Go to URL';
-
-  urlBtn.append(linkIcon, urlLabel);
-  urlBtn.addEventListener('click', () => {
-    closeNewBoxPicker();
-    openUrlPopup(null);
-  });
-
-  grid.appendChild(urlBtn);
-}
-
-// Pick the best layout for a new box count by preserving the current family
-// (sidebar-, bottom-, equal-, pyramid-, etc.). Falls back to the default.
-function nextLayoutForCount(newCount) {
-  const prefix = (state.layout || '').match(/^([a-z-]+)/)?.[1];
-  if (prefix) {
-    const same = (COUNT_LAYOUTS[newCount] || []).find(k => k.startsWith(prefix));
-    if (same) return same;
-  }
-  return DEFAULT_LAYOUT_FOR_COUNT[newCount];
-}
-
-// ── Add Box ───────────────────────────────────────────────
-function addBox(url) {
-  if (state.boxes.length >= 16) return;
-
-  const box = { id: state.nextBoxId++, url: url || 'https://www.youtube.com', audioOverride: false };
+function addBox(url, fields) {
+  if (state.boxes.length >= MAX_BOXES) return null;
+  const box = newBox(url, fields);
+  box.id = state.boxes.length + 1;
   state.boxes.push(box);
   state.layout = nextLayoutForCount(state.boxes.length);
-
-  // If the new default has a primary slot, put the highlighted box there.
-  ensurePrimarySlot();
-
-  if (!gridStage.querySelector(`.box[data-box-id="${box.id}"]`)) {
-    gridStage.appendChild(createBox(box));
-  }
-
-  applyGridLayout();
-  resizeStage();
-  updateLayoutPicker();
-  updateAddBoxButton();
-  applyHighlight();
-  applyMuteStates();
+  mountBox(box);
+  refreshLayout();
   saveSession();
+  return box;
 }
 
-// ── Highlight ─────────────────────────────────────────────
-// In Main+N layouts: swaps the clicked box into the primary slot (index 0).
-// In equal grids: only updates audio and the highlight ring.
+// Selects a box: it gets the sound and, in Main + N layouts, the main position.
 function highlightBox(id) {
-  if (state.highlightedBoxId === id) return;
+  if (state.highlightedBoxId === id || !boxById(id)) return;
   state.highlightedBoxId = id;
-
-  const def = LAYOUT_DEFS[state.layout];
-  if (def.hasPrimarySlot && state.boxes[0].id !== id) {
-    const idx = state.boxes.findIndex((b) => b.id === id);
-    if (idx > 0) {
-      [state.boxes[0], state.boxes[idx]] = [state.boxes[idx], state.boxes[0]];
-      applyGridLayout(); // reorders DOM and updates grid-column/grid-row
-    }
-  }
-
-  applyHighlight();
-  applyMuteStates();
+  refreshLayout();
   saveSession();
 }
 
-// ── Renumber Boxes ────────────────────────────────────────
-// After any box removal, compact ids to 1..n so hotkeys, overlay badges,
-// and session data stay consistent.
-//
-// Two-pass DOM update: when state.boxes is reordered (e.g. primary-slot swap),
-// oldIds can be non-sequential.  A single-pass rename of data-box-id would
-// create temporary duplicates that cause later querySelector calls to find the
-// wrong element.  Pass 1 tags every element with data-box-next-id (without
-// touching data-box-id), so every querySelector still hits the right node.
-// Pass 2 commits all the new ids at once.
-function renumberBoxes() {
-  const oldIds = state.boxes.map((b) => b.id);
-
-  // Update highlighted reference using the new sequential position.
-  const highlightIdx = state.boxes.findIndex((b) => b.id === state.highlightedBoxId);
-  if (highlightIdx !== -1) state.highlightedBoxId = highlightIdx + 1;
-
-  // Pass 1: tag each element and rebuild webviewMap; do NOT change data-box-id yet.
-  const newWebviewMap = new Map();
-  oldIds.forEach((oldId, i) => {
-    const newId = i + 1;
-
-    const el = gridStage.querySelector(`.box[data-box-id="${oldId}"]`);
-    if (el) {
-      el.dataset.boxNextId = String(newId);          // stage the new id
-      const overlay  = el.querySelector('.box-overlay');
-      if (overlay)  overlay.textContent = String(newId);
-      const audioBtn = el.querySelector('.box-menu-btn--audio');
-      if (audioBtn) audioBtn.dataset.boxId = String(newId);
-    }
-
-    const wv = webviewMap.get(oldId);
-    if (wv) newWebviewMap.set(newId, wv);
-
-    // Mutate state object — closures in createBox() reference the same
-    // object, so they automatically see the updated id going forward.
-    state.boxes[i].id = newId;
-  });
-
-  // Pass 2: commit staged ids now that all elements have been tagged.
-  gridStage.querySelectorAll('.box[data-box-next-id]').forEach((el) => {
-    el.dataset.boxId = el.dataset.boxNextId;
-    delete el.dataset.boxNextId;
-  });
-
-  webviewMap.clear();
-  newWebviewMap.forEach((wv, id) => webviewMap.set(id, wv));
-
-  state.nextBoxId = state.boxes.length + 1;
+// Swaps two boxes. In layouts with a main position that box is always the
+// selected one, so moving a box into or out of it changes the selection.
+function swapBoxes(a, b) {
+  const i = state.boxes.indexOf(a), j = state.boxes.indexOf(b);
+  if (i < 0 || j < 0 || i === j) return;
+  if (LAYOUT_DEFS[state.layout].hasPrimarySlot && (i === 0 || j === 0)) {
+    highlightBox((i === 0 ? b : a).id);
+    return;
+  }
+  swapPositions(i, j);
+  refreshLayout();
+  saveSession();
 }
 
-// ── Close Box ─────────────────────────────────────────────
 function closeBox(id) {
   if (state.boxes.length <= 1) return;
+  const box  = boxById(id);
+  const undo = captureArrangement();
+  const index = state.boxes.indexOf(box);
+  const saved = undo.boxes[index];
+  noteRecent(box);   // streams.js
 
-  // Transfer highlight to the next-higher-id box before removing.
-  if (state.highlightedBoxId === id) {
-    const others = state.boxes.filter((b) => b.id !== id).sort((a, b) => a.id - b.id);
-    const next = others.find((b) => b.id > id) ?? others[others.length - 1];
-    state.highlightedBoxId = next.id;
-  }
+  state.boxes.splice(index, 1);
+  destroyBox(box);
 
-  state.boxes.splice(state.boxes.findIndex((b) => b.id === id), 1);
-  webviewMap.delete(id);
-
-  const el = gridStage.querySelector(`.box[data-box-id="${id}"]`);
-  if (el) {
-    if (el._scaleUpdater) webviewScaleUpdaters.delete(el._scaleUpdater);
-    el.remove();
-  }
-
-  // Compact remaining ids to 1..n (updates DOM, webviewMap, and state).
-  renumberBoxes();
+  // Keep numbers 1..n: everything after the closed box moves down one. If the
+  // selected box was closed, the next number up (or the last one) takes over.
+  const wasSelected = state.highlightedBoxId === id;
+  state.boxes.forEach((b) => { if (b.id > id) b.id--; });
+  if (wasSelected) state.highlightedBoxId = Math.min(id, state.boxes.length);
+  else if (state.highlightedBoxId > id) state.highlightedBoxId--;
 
   state.layout = nextLayoutForCount(state.boxes.length);
-  ensurePrimarySlot();
-  applyGridLayout();
-  resizeStage();
-  updateLayoutPicker();
-  updateAddBoxButton();
-  applyHighlight();
-  applyMuteStates();
+  refreshLayout();
   saveSession();
-}
 
-// ── Audio Override ────────────────────────────────────────
-function toggleAudioOverride(id) {
-  const box = state.boxes.find((b) => b.id === id);
-  if (!box) return;
-  box.audioOverride = !box.audioOverride;
-  applyMuteStates();
-  const btn = gridStage.querySelector(`.box-menu-btn--audio[data-box-id="${id}"]`);
-  if (btn) btn.textContent = box.audioOverride ? 'Audio: On' : 'Audio: Auto';
-  const indicator = gridStage.querySelector(`.box[data-box-id="${id}"] .box-audio-indicator`);
-  if (indicator) indicator.classList.toggle('active', box.audioOverride);
-  saveSession();
-}
-
-// ── DOM Updaters ──────────────────────────────────────────
-function applyHighlight() {
-  gridStage.querySelectorAll('.box').forEach((el) => {
-    const id = Number(el.dataset.boxId);
-    const isHighlighted = id === state.highlightedBoxId;
-    el.classList.toggle('box--highlighted', isHighlighted);
-    const btn = el.querySelector('.box-menu-btn--highlight');
-    if (btn) {
-      btn.textContent = isHighlighted ? 'Highlighted' : 'Highlight';
-      btn.disabled = isHighlighted;
-    }
+  setUndo(`Closed ${boxName(box)}`, () => {
+    if (state.boxes.length >= MAX_BOXES) return;
+    const back = newBox(saved.url, { ...saved });
+    state.boxes.forEach((b) => { if (b.id >= id) b.id++; });
+    if (state.highlightedBoxId >= id) state.highlightedBoxId++;
+    back.id = Math.min(id, state.boxes.length + 1);
+    state.boxes.splice(Math.min(index, state.boxes.length), 0, back);
+    if (wasSelected) state.highlightedBoxId = back.id;
+    state.layout = COUNT_LAYOUTS[state.boxes.length].includes(undo.layout)
+      ? undo.layout : nextLayoutForCount(state.boxes.length);
+    mountBox(back);
+    refreshLayout();
+    saveSession();
   });
+}
+
+// ── Sound and Highlight ───────────────────────────────────
+const isAudible = (box) =>
+  box.audio === 'on' || (box.audio === 'auto' && box.id === state.highlightedBoxId);
+
+// Flips what you hear now, preferring 'auto' whenever that gives the right result.
+function toggleSound(box) {
+  const want = !isAudible(box);
+  box.audio = 'auto';
+  if (isAudible(box) !== want) box.audio = want ? 'on' : 'off';
+  applyMuteStates();
+  saveSession();
 }
 
 function applyMuteStates() {
   state.boxes.forEach((box) => {
-    const wv = webviewMap.get(box.id);
-    if (!wv) return;
-    wv.setAudioMuted(box.id !== state.highlightedBoxId && !box.audioOverride);
+    // Throws until the page's first dom-ready, which calls this again.
+    try { box.wv.setAudioMuted(!isAudible(box)); } catch {}
+    updateBoxControls(box);
   });
 }
 
-function updateAddBoxButton() {
-  const atMax = state.boxes.length >= 16;
-  const atMin = state.boxes.length <= 1;
-
-  document.getElementById('btn-add-box').disabled = atMax;
-
-  // Disable Close on all box menus when only one box remains.
-  gridStage.querySelectorAll('.box-menu-btn--close').forEach((btn) => {
-    btn.disabled = atMin;
-  });
-}
-
-// ── Render ────────────────────────────────────────────────
-// Idempotent: creates only missing box DOM nodes; existing ones are preserved.
-function renderGrid() {
+function applyHighlight() {
   state.boxes.forEach((box) => {
-    if (!gridStage.querySelector(`.box[data-box-id="${box.id}"]`)) {
-      gridStage.appendChild(createBox(box));
-    }
+    box.el.dataset.boxId = box.id;
+    box.el.classList.toggle('box--highlighted', box.id === state.highlightedBoxId);
   });
-
-  applyGridLayout();
-  resizeStage();
-  updateLayoutPicker();
-  updateAddBoxButton();
-  applyHighlight();
 }
-
-// ── Menu Bar ─────────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', () => {
-  initSplitDivider();
-
-  // Fullscreen
-  const btnFullscreen = document.getElementById('btn-fullscreen');
-  btnFullscreen.addEventListener('click', () => window.api.toggleFullscreen());
-  window.api.onFullscreenChange((isFullscreen) => {
-    btnFullscreen.title = isFullscreen ? 'Exit Fullscreen (F11)' : 'Toggle Fullscreen (F11)';
-  });
-
-  // Add Box — opens site picker instead of adding directly
-  document.getElementById('btn-add-box').addEventListener('click', openNewBoxPicker);
-
-  // Layout Picker
-  document.getElementById('layout-picker').addEventListener('change', (e) => {
-    setLayout(e.target.value);
-  });
-
-  // ── Bottom Hover Menu ─────────────────────────────────
-  // #bottom-trigger (z-index 1000) always intercepts the cursor, even over
-  // webviews. The menu is docked to the same bottom edge so the cursor is
-  // already on the menu the moment it appears — no gap to cross.
-  const bottomTrigger  = document.getElementById('bottom-trigger');
-  const windowMenuEl   = document.getElementById('window-hover-menu');
-  let wmHideTimer = null;
-
-  function showWindowMenu() {
-    clearTimeout(wmHideTimer);
-    windowMenuEl.classList.add('visible');
-  }
-  function scheduleHideWindowMenu() {
-    // In pinned mode the CSS keeps the menu visible regardless of the class,
-    // but skip the timer to avoid unnecessary DOM churn.
-    if (prefs.menuPinned) return;
-    wmHideTimer = setTimeout(() => windowMenuEl.classList.remove('visible'), 120);
-  }
-
-  bottomTrigger.addEventListener('mouseenter', showWindowMenu);
-  bottomTrigger.addEventListener('mouseleave', scheduleHideWindowMenu);
-  windowMenuEl.addEventListener('mouseenter', showWindowMenu);
-  windowMenuEl.addEventListener('mouseleave', scheduleHideWindowMenu);
-
-  // Overlay toggle
-  const btnOverlayToggle = document.getElementById('btn-overlay-toggle');
-  btnOverlayToggle.addEventListener('click', () => {
-    state.overlayActive = !state.overlayActive;
-    btnOverlayToggle.setAttribute('aria-pressed', String(state.overlayActive));
-    gridStage.classList.toggle('overlays-active', state.overlayActive);
-    saveSession();
-  });
-
-  // ── New Box Picker ───────────────────────────────────
-  document.getElementById('newbox-close').addEventListener('click', closeNewBoxPicker);
-  document.getElementById('newbox-backdrop').addEventListener('click', (e) => {
-    if (e.target === document.getElementById('newbox-backdrop')) closeNewBoxPicker();
-  });
-
-  // ── Settings popup ───────────────────────────────────
-  document.getElementById('btn-settings').addEventListener('click', openSettings);
-  document.getElementById('settings-close').addEventListener('click', closeSettings);
-  document.getElementById('settings-backdrop').addEventListener('click', (e) => {
-    if (e.target === document.getElementById('settings-backdrop')) closeSettings();
-  });
-  document.getElementById('setting-hotkeys').addEventListener('change', (e) => {
-    state.hotkeysEnabled = e.target.checked;
-    saveSession();
-  });
-
-  const highlightColorInput   = document.getElementById('setting-highlight-color');
-  const highlightEnabledInput = document.getElementById('setting-highlight-enabled');
-
-  highlightEnabledInput.addEventListener('change', (e) => {
-    prefs.highlightEnabled = e.target.checked;
-    highlightColorInput.disabled = !prefs.highlightEnabled;
-    applyHighlightStyle();
-    savePrefs();
-  });
-
-  highlightColorInput.addEventListener('input', (e) => {
-    prefs.highlightColor = e.target.value;
-    applyHighlightStyle();
-    savePrefs();
-  });
-
-  // ── Settings — background color ───────────────────────
-  const bgColorInput = document.getElementById('setting-bg-color');
-  const bgResetBtn   = document.getElementById('setting-bg-reset');
-
-  bgColorInput.addEventListener('input', (e) => {
-    prefs.bgColor = e.target.value;
-    applyBgColor();
-    savePrefs();
-  });
-
-  bgResetBtn.addEventListener('click', () => {
-    prefs.bgColor = DEFAULT_BG_COLOR;
-    bgColorInput.value = DEFAULT_BG_COLOR;
-    applyBgColor();
-    savePrefs();
-  });
-
-  // ── Settings — sites management ───────────────────────
-  const siteInput  = document.getElementById('settings-site-input');
-  const siteAddBtn = document.getElementById('settings-site-add-btn');
-
-  function addSiteFromInput() {
-    let url = siteInput.value.trim();
-    if (!url) return;
-    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-    try {
-      new URL(url); // validate
-    } catch {
-      siteInput.style.borderColor = '#ff7070';
-      setTimeout(() => { siteInput.style.borderColor = ''; }, 1200);
-      return;
-    }
-    prefs.sites.push({ url });
-    savePrefs();
-    renderSettingsSites();
-    siteInput.value = '';
-    siteInput.focus();
-  }
-
-  siteAddBtn.addEventListener('click', addSiteFromInput);
-  siteInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); addSiteFromInput(); }
-  });
-
-  // ── Settings — menu bar position & pin ───────────────────
-  const menuPositionSelect = document.getElementById('setting-menu-position');
-  const menuPinnedInput    = document.getElementById('setting-menu-pinned');
-
-  menuPositionSelect.addEventListener('change', (e) => {
-    prefs.menuPosition = e.target.value;
-    applyMenuSettings();
-    savePrefs();
-  });
-
-  menuPinnedInput.addEventListener('change', (e) => {
-    prefs.menuPinned = e.target.checked;
-    applyMenuSettings();
-    savePrefs();
-  });
-
-  // ── Settings — box appearance ─────────────────────────
-  const boxGapRange       = document.getElementById('setting-box-gap');
-  const boxGapLabel       = document.getElementById('setting-box-gap-label');
-  const boxOuterGapCb     = document.getElementById('setting-box-outer-gap');
-  const boxRadiusRange    = document.getElementById('setting-box-rounded');
-  const boxRadiusLabel    = document.getElementById('setting-box-rounded-label');
-  const boxZoomRange      = document.getElementById('setting-box-zoom');
-  const boxZoomLabel      = document.getElementById('setting-box-zoom-label');
-
-  function zoomLabelText(v) { return v === 0 ? 'Auto' : v + 'px'; }
-  // Convert a stored pixel value back to the nearest slider index.
-  function zoomValueToIndex(v) {
-    const idx = VIEWPORT_NOTCHES.indexOf(v);
-    return idx >= 0 ? idx : VIEWPORT_NOTCHES.length - 1;
-  }
-
-  boxGapRange.addEventListener('input', (e) => {
-    prefs.boxGap = Number(e.target.value);
-    boxGapLabel.textContent = prefs.boxGap + 'px';
-    applyBoxStyles();
-    resizeStage();
-    savePrefs();
-  });
-
-  boxOuterGapCb.addEventListener('change', (e) => {
-    prefs.boxOuterGap = e.target.checked;
-    applyBoxStyles();
-    resizeStage();
-    savePrefs();
-  });
-
-  boxRadiusRange.addEventListener('input', (e) => {
-    prefs.boxCornerRadius = Number(e.target.value);
-    boxRadiusLabel.textContent = prefs.boxCornerRadius + '%';
-    applyBoxStyles();
-    savePrefs();
-  });
-
-  boxZoomRange.addEventListener('input', (e) => {
-    prefs.boxViewportWidth = VIEWPORT_NOTCHES[Number(e.target.value)];
-    boxZoomLabel.textContent = zoomLabelText(prefs.boxViewportWidth);
-    webviewScaleUpdaters.forEach((fn) => fn());
-    savePrefs();
-  });
-
-  // ── URL Popup controls ───────────────────────────────
-  const urlInput    = document.getElementById('url-input');
-  const urlBackdrop = document.getElementById('url-popup-backdrop');
-
-  document.getElementById('url-submit').addEventListener('click', submitUrl);
-
-  urlInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter')  { e.preventDefault(); submitUrl(); }
-    if (e.key === 'Escape') { e.preventDefault(); closeUrlPopup(); }
-  });
-
-  // Click backdrop (outside popup card) to dismiss.
-  urlBackdrop.addEventListener('click', (e) => {
-    if (e.target === urlBackdrop) closeUrlPopup();
-  });
-
-  // ── Keyboard shortcuts ────────────────────────────────
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'F11') {
-      e.preventDefault();
-      window.api.toggleFullscreen();
-      return;
-    }
-
-    // The restore prompt needs an explicit answer: dismissing it would leave an
-    // empty window, and box hotkeys have nothing to act on yet.
-    if (!sessionStarted) return;
-
-    // Escape closes any open popup or dialog.
-    if (e.key === 'Escape') { closeUrlPopup(); closeSettings(); closeNewBoxPicker(); return; }
-
-    if (document.activeElement?.tagName === 'WEBVIEW') return;
-
-    if (state.hotkeysEnabled) {
-      const boxIndex = e.key === '0' ? 10 : parseInt(e.key, 10);
-      if (!isNaN(boxIndex) && boxIndex >= 1) {
-        const box = state.boxes.find((b) => b.id === boxIndex);
-        if (box) highlightBox(boxIndex);
-      }
-    }
-  });
-
-  // ── Session restore dialog ────────────────────────────
-  document.getElementById('btn-restore').addEventListener('click', async () => {
-    hideRestoreDialog();
-    const data = await window.api.loadSession();
-    startWithSession(data);
-  });
-
-  document.getElementById('btn-fresh').addEventListener('click', () => {
-    hideRestoreDialog();
-    startFresh();
-  });
-
-  // ── Save on quit (synchronous so it completes before the process exits) ──
-  window.api.onBeforeQuit(() => {
-    try {
-      if (sessionStarted) {
-        const bounds = window.api.getWindowBoundsSync();
-        window.api.saveSessionSync(buildSessionData(bounds));
-      }
-    } catch (e) {
-      console.error('[session] quit-save failed:', e);
-    } finally {
-      window.api.quitReady();
-    }
-  });
-
-  // ── Load prefs (independent of session — survives "Start Fresh") ──
-  window.api.loadPrefs().then((data) => {
-    if (data) {
-      if (Array.isArray(data.sites) && data.sites.length > 0) prefs.sites = data.sites;
-      if (typeof data.highlightColor   === 'string')  prefs.highlightColor   = data.highlightColor;
-      if (typeof data.bgColor          === 'string')  prefs.bgColor          = data.bgColor;
-      if (typeof data.highlightEnabled === 'boolean') prefs.highlightEnabled = data.highlightEnabled;
-      if (typeof data.menuPosition     === 'string')  prefs.menuPosition = data.menuPosition;
-      if (typeof data.menuPinned       === 'boolean') prefs.menuPinned   = data.menuPinned;
-      if (typeof data.boxGap           === 'number')  prefs.boxGap           = data.boxGap;
-      if (typeof data.boxOuterGap      === 'boolean') prefs.boxOuterGap      = data.boxOuterGap;
-      if (typeof data.boxCornerRadius  === 'number')  prefs.boxCornerRadius  = data.boxCornerRadius;
-      else if (data.boxRounded === true)              prefs.boxCornerRadius  = 8; // migrate old toggle
-      if (typeof data.boxViewportWidth === 'number')  prefs.boxViewportWidth = data.boxViewportWidth;
-    }
-    // Sync settings UI to loaded values.
-    highlightColorInput.value     = prefs.highlightColor;
-    highlightColorInput.disabled  = !prefs.highlightEnabled;
-    highlightEnabledInput.checked = prefs.highlightEnabled;
-    bgColorInput.value            = prefs.bgColor;
-    menuPositionSelect.value      = prefs.menuPosition;
-    menuPinnedInput.checked       = prefs.menuPinned;
-    boxGapRange.value             = prefs.boxGap;
-    boxGapLabel.textContent       = prefs.boxGap + 'px';
-    boxOuterGapCb.checked         = prefs.boxOuterGap;
-    boxRadiusRange.value          = prefs.boxCornerRadius;
-    boxRadiusLabel.textContent    = prefs.boxCornerRadius + '%';
-    boxZoomRange.value            = zoomValueToIndex(prefs.boxViewportWidth);
-    boxZoomLabel.textContent      = zoomLabelText(prefs.boxViewportWidth);
-    applyHighlightStyle();
-    applyBgColor();
-    applyBoxStyles();
-    applyMenuSettings();
-    renderSettingsSites();
-  }).catch(() => { applyHighlightStyle(); applyBgColor(); applyBoxStyles(); applyMenuSettings(); renderSettingsSites(); });
-
-  // ── Session check — show restore dialog or start fresh ──
-  window.api.sessionExists().then((has) => {
-    if (has) showRestoreDialog();
-    else     startFresh();
-  });
-});
