@@ -22,6 +22,11 @@
   "build": {
     "appId": "com.WatchWall.app",
     "productName": "WatchWall",
+    "electronDownload": {
+      "mirror": "https://github.com/castlabs/electron-releases/releases/download/v"
+    },
+    "afterPack": "./build/evs-sign.js",
+    "afterSign": "./build/evs-sign.js",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -29,6 +34,7 @@
     "files": [
       "main/**/*",
       "renderer/**/*",
+      "watchwallicon.png",
       "package.json"
     ],
     "mac": {

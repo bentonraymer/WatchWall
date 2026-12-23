@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, session, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { isGoogleSignInHost, firefoxUserAgent } = require('../renderer/firefox-ua');
+const { identityFor, chromeUserAgent, firefoxUserAgent } = require('../renderer/browser-identity');
 
 const SESSION_PATH   = path.join(app.getPath('userData'), 'session.json');
 const SESSION_TMP    = path.join(app.getPath('userData'), 'session.tmp.json');
@@ -38,15 +38,17 @@ function createWindow() {
   // real webPreferences object) is the reliable path — the webview element's
   // `webpreferences=""` attribute string does not dependably disable isolation.
   //
-  // contextIsolation:false + sandbox:false make the webview preload run in the
-  // page's MAIN world before any page script, so the Google-Chrome-brand shim in
-  // webview-preload.js is in place before DRM sites (Prime Video, etc.) run their
-  // browser-support check. nodeIntegration stays false, so guest pages still get
-  // no access to Node/Electron APIs.
+  // contextIsolation must stay ON: with it off, YouTube's bot check crashes and
+  // streams fail to load (details in webview-preload.js). sandbox is off only so
+  // the preload can require() browser-identity.js; nodeIntegration stays false, so
+  // guest pages get no access to Node/Electron APIs.
   mainWindow.webContents.on('will-attach-webview', (_event, webPreferences) => {
-    webPreferences.contextIsolation = false;
+    webPreferences.contextIsolation = true;
     webPreferences.sandbox          = false;
     webPreferences.nodeIntegration  = false;
+    // Despite the name, this only makes the preload run in embedded frames too.
+    // Google's sign-in page runs its security check in one.
+    webPreferences.nodeIntegrationInSubFrames = true;
     webPreferences.preload          = path.join(__dirname, '../renderer/webview-preload.js');
   });
 
@@ -60,8 +62,20 @@ function createWindow() {
     mainWindow.webContents.send('window:fullscreen-changed', false);
   });
 
-  mainWindow.on('close', () => {
-    mainWindow.webContents.send('app:before-quit');
+  // Hold the window open until the renderer has written the session; otherwise
+  // it is torn down before it can handle the message and the save is lost.
+  // destroy() skips this handler, and the timeout covers a hung renderer.
+  let closing = false;
+  mainWindow.on('close', (event) => {
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    const win = mainWindow;
+    const finish = () => { if (!win.isDestroyed()) win.destroy(); };
+    ipcMain.once('app:quit-ready', finish);
+    win.once('closed', () => ipcMain.removeListener('app:quit-ready', finish));
+    setTimeout(finish, 1500);
+    win.webContents.send('app:before-quit');
   });
 }
 
@@ -167,44 +181,43 @@ app.whenReady().then(async () => {
     console.warn('Widevine CDM unavailable on this platform; DRM playback will not work:', err.message);
   }
 
-  // Strip "Electron/x.x.x" and "WatchWall/x.x.x" from the default session user
-  // agent. Many streaming sites (ESPN, Prime Video, etc.) detect these tokens and
-  // either show an "unsupported browser" page or serve a broken/black experience.
-  // After this, the UA looks like a standard Chrome browser on the same OS.
-  const cleanUA = session.defaultSession.getUserAgent()
-    .replace(/\s*WatchWall\/\S+/, '')
-    .replace(/\s*Electron\/\S+/, '');
-  session.defaultSession.setUserAgent(cleanUA);
-
-  // Belt-and-suspenders: override the User-Agent header on every outgoing HTTP
-  // request so the clean UA is used even if a webview's own UA wasn't patched.
+  // Send each site the identity browser-identity.js picks for it. The session's
+  // own user agent is deliberately left untouched: YouTube needs the real one.
   //
-  // Also add the "Google Chrome" brand to the Sec-CH-UA client-hint headers.
-  // webview-preload.js adds it to navigator.userAgentData on the JS side; if the
-  // headers still list bare "Chromium", the two disagree. Google sign-in (and
-  // some DRM sites) treat that mismatch as an embedded/automated browser and
-  // refuse with "This browser or app may not be secure".
+  // For the 'chrome' identity, also add the "Google Chrome" brand to the
+  // Sec-CH-UA client-hint headers, matching what webview-preload.js does to
+  // navigator.userAgentData; some sites reject a mismatch between the two.
   const addChromeBrand = (value) => {
     if (typeof value !== 'string' || value.includes('"Google Chrome"')) return value;
     const m = value.match(/"Chromium";v="([^"]+)"/);
     return m ? `${value}, "Google Chrome";v="${m[1]}"` : value;
   };
 
-  const signInUA = firefoxUserAgent(cleanUA);
+  const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
+
+  const nativeUA = session.defaultSession.getUserAgent();
+  const chromeUA = chromeUserAgent(nativeUA);
+  const signInUA = firefoxUserAgent(nativeUA);
 
   session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = details.requestHeaders;
-    let host = '';
-    try { host = new URL(details.url).hostname; } catch (_) {}
 
-    if (isGoogleSignInHost(host)) {
-      // Google sign-in: look like Firefox, which sends no client hints at all.
+    // A page's subresources (including third-party ones, such as the bot-check
+    // script YouTube loads from google.com) must match the page itself.
+    let identity = identityFor(hostOf(details.url));
+    if (identity === 'chrome' && details.resourceType !== 'mainFrame') {
+      const pageUrl = details.webContents?.getURL() || details.referrer;
+      if (identityFor(hostOf(pageUrl)) === 'native') identity = 'native';
+    }
+
+    if (identity === 'firefox') {
+      // Firefox sends no client hints at all.
       headers['User-Agent'] = signInUA;
       for (const key of Object.keys(headers)) {
         if (key.toLowerCase().startsWith('sec-ch-ua')) delete headers[key];
       }
-    } else {
-      headers['User-Agent'] = cleanUA;
+    } else if (identity === 'chrome') {
+      headers['User-Agent'] = chromeUA;
       for (const key of Object.keys(headers)) {
         const lower = key.toLowerCase();
         if (lower === 'sec-ch-ua' || lower === 'sec-ch-ua-full-version-list') {

@@ -135,7 +135,7 @@ body {
 }
 
 /* ── Split Divider ──────────────────────────────────────── */
-/* Drag handle shown between the two panels in sidebar-1 / main-top-1 layouts.
+/* Drag handle shown next to the main box in Main + N layouts.
    Positioned absolutely inside #grid-stage so it sits above box content but
    below floating dialogs. The hit area is wider than the visual line so it
    is easy to grab even at gap=0.                                            */

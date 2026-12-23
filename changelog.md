@@ -1,3 +1,29 @@
+## Unreleased
+**Added:**
+- Back and forward buttons on each box
+- A draggable divider to resize the main box in Main + Sidebar and Main + Bottom layouts
+- DRM video support (Widevine) for sites such as Prime Video
+- Packaged builds can be signed for DRM playback (see "DRM signing" in the README)
+
+**Changed:**
+- YouTube live chat no longer opens beside the video in fullscreen; it comes back when you exit
+
+**Fixed:**
+- YouTube videos and live streams failing to load when opened from within YouTube
+- YouTube streams stopping after about 45 seconds with "Something went wrong"
+- YouTube videos sliding partly out of view in small boxes
+- Google sign-in being refused inside boxes
+- Pressing a number key at the "Restore session?" prompt overwrote the saved session
+- Pressing Escape at the "Restore session?" prompt left an empty window
+- The session was not saved when closing or quitting the app
+- Packaged builds failed because Electron was downloaded from the wrong place
+- The packaged macOS app never opened a window because its icon file was missing
+- The 3-box equal layout is now an even split
+- The main box covering the gap in Main + Sidebar and Main + Bottom layouts
+- Boxes overlapping in mixed grids, and gaps smaller than the setting in equal grids
+- Extra padding below boxes
+- Adding a box no longer changes the kind of layout in use
+
 ## Version 1.1
 **Added:**
 - The application menu bar can now be moved to any side of the screen

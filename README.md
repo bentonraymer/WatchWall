@@ -75,6 +75,18 @@ npm start
 npm run build
 ```
 
+### DRM signing
+Netflix, Prime Video and other DRM sites work with `npm start`, but a packaged macOS or Windows app also needs a Widevine (VMP) signature from castLabs' free EVS service. Set it up once, before `npm run build`:
+
+```bash
+python3 -m venv ~/.evs-venv
+~/.evs-venv/bin/pip install castlabs-evs
+~/.evs-venv/bin/python -m castlabs_evs.account signup
+export EVS_PYTHON=~/.evs-venv/bin/python
+```
+
+Builds then sign automatically. Without it they still succeed, with a warning, but DRM sites won't play. For the release workflow, add `EVS_ACCOUNT_NAME` and `EVS_PASSWD` as repository secrets.
+
 ## Additional Screenshots
 ![Screenshot1](screenshots/example1.png)
 ![Screenshot3](screenshots/example3.png)

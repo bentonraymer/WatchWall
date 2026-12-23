@@ -4,24 +4,19 @@ const gridArea  = document.getElementById('grid-area');
 const gridStage = document.getElementById('grid-stage');
 
 // ── Layout Configuration ──────────────────────────────────
-// Every layout letterboxes the stage so each cell is exactly 16:9.
-// Each def carries a `ratio` (stage W/H) computed from the grid fractions:
-//
-//   Equal grid:  ratio = (16*cols) / (9*rows)
-//   Sidebar:     primary col = nRows fr, secondary cols = 1fr each
-//                ratio = 16*(nRows+rightCols) / (9*nRows)
-//   Bottom:      primary row = nCols fr, secondary rows = 1fr each
-//                ratio = 16*nCols / (9*(nCols+bottomRows))
-//
-// With these fractions, setting the stage to this ratio makes every cell
-// — primary and secondary — exactly 16:9.
+// Every layout letterboxes the stage so each box is exactly 16:9. resizeStage()
+// does the sizing, from one of these in the layout's def:
+//   ratio      equal grids: stage W/H, not counting gaps
+//   mixedRows  mixed grids: number of boxes in each row
+//   split      Main + N:    see splitGeometry()
 
 function equalDef(label, cols, rows) {
   return {
     label,
     hasPrimarySlot: false,
-    gridTemplateColumns: `repeat(${cols}, 1fr)`,
-    gridTemplateRows:    `repeat(${rows}, 1fr)`,
+    // Written out in full: resizeStage() counts the tracks.
+    gridTemplateColumns: Array(cols).fill('1fr').join(' '),
+    gridTemplateRows:    Array(rows).fill('1fr').join(' '),
     ratio: (16 * cols) / (9 * rows),
   };
 }
@@ -40,105 +35,37 @@ const LAYOUT_DEFS = {
   'equal-4x4': equalDef('Equal Grid 4×4',       4, 4),
 };
 
-// Sidebar (left-primary): primary column = nRows fr so the primary cell is
-// also 16:9; secondary boxes stack top-to-bottom in 1fr columns on the right.
-function makeSidebarDef(n) {
-  // n = number of secondary boxes (total boxes = n+1)
-  let rightCols, nRows;
-  if (n <= 6)       { rightCols = 1; nRows = n; }
-  else if (n <= 14) { rightCols = 2; nRows = Math.ceil(n / 2); }
-  else              { rightCols = 3; nRows = Math.ceil(n / 3); }
-
-  const gridTemplateColumns = [`${nRows}fr`, ...Array(rightCols).fill('1fr')].join(' ');
-  const gridTemplateRows    = `repeat(${nRows}, 1fr)`;
-  const ratio               = 16 * (nRows + rightCols) / (9 * nRows);
-
-  // placements[i] → state.boxes[i]:
-  //   0 = primary (spans all rows in col 1)
-  //   1..n = secondary boxes fill right column(s) top-to-bottom
-  const placements = [{ col: '1', row: `1 / span ${nRows}` }];
-  for (let i = 0; i < n; i++) {
-    placements.push({
-      col: String(Math.floor(i / nRows) + 2),
-      row: String((i % nRows) + 1),
-    });
-  }
-
-  // hasPrimarySlot only when primary is actually larger (n=1 gives 1fr:1fr — equal cells, no swap).
-  return { label: `Main + ${n} Sidebar`, hasPrimarySlot: n > 1, gridTemplateColumns, gridTemplateRows, ratio, placements };
-}
-
-// Bottom (top-primary): primary row = nCols fr so the primary cell is also
-// 16:9; secondary boxes fill left-to-right in 1fr rows below.
-function makeBottomDef(n) {
-  let bottomRows, nCols;
-  if (n <= 6)       { bottomRows = 1; nCols = n; }
-  else if (n <= 14) { bottomRows = 2; nCols = Math.ceil(n / 2); }
-  else              { bottomRows = 3; nCols = Math.ceil(n / 3); }
-
-  const gridTemplateRows    = [`${nCols}fr`, ...Array(bottomRows).fill('1fr')].join(' ');
-  const gridTemplateColumns = `repeat(${nCols}, 1fr)`;
-  const ratio               = 16 * nCols / (9 * (nCols + bottomRows));
-
-  // primary spans all columns in row 1; secondaries fill cols left-to-right
-  const placements = [{ col: `1 / span ${nCols}`, row: '1' }];
-  for (let i = 0; i < n; i++) {
-    placements.push({
-      col: String((i % nCols) + 1),
-      row: String(Math.floor(i / nCols) + 2),
-    });
-  }
-
-  // hasPrimarySlot only when primary is actually larger (n=1 gives 1fr:1fr — equal cells, no swap).
-  return { label: `Main + ${n} Bottom`, hasPrimarySlot: n > 1, gridTemplateColumns, gridTemplateRows, ratio, placements };
+// Main + N layouts: one large primary box, with n smaller secondary boxes in
+// `lines` columns to its right (sidebar) or rows below it (bottom), up to
+// `perLine` boxes in each. Sizes come from splitGeometry(), not from the def.
+function makeSplitDef(label, axis, n) {
+  const lines = n <= 6 ? 1 : n <= 14 ? 2 : 3;
+  return { label, hasPrimarySlot: true, split: { axis, lines, perLine: Math.ceil(n / lines) } };
 }
 
 // Register all Main+N variants (N = 1 to 15).
 for (let n = 1; n <= 15; n++) {
-  LAYOUT_DEFS[`sidebar-${n}`] = makeSidebarDef(n);
-  LAYOUT_DEFS[`bottom-${n}`]  = makeBottomDef(n);
+  LAYOUT_DEFS[`sidebar-${n}`] = makeSplitDef(`Main + ${n} Sidebar`, 'x', n);
+  LAYOUT_DEFS[`bottom-${n}`]  = makeSplitDef(`Main + ${n} Bottom`,  'y', n);
 }
 
-// sidebar-1 special case: 3-row grid so the secondary is vertically centred.
-//
-// Geometry (ratio = 8/3):
-//   Rows: 1fr (top pad) | 2fr (content) | 1fr (bottom pad) — total 4fr
-//   Primary   — col 1 (2fr of 3fr = 2W/3), rows 1-3 (full H)   → (2W/3)/H = 16/9 ✓
-//   Secondary — col 2 (1fr of 3fr = W/3),  row 2  (2/4·H = H/2) → (W/3)/(H/2) = 16/9 ✓
-//   Empty     — col 2 rows 1 & 3 (equal 1/4·H pads above and below secondary)
-LAYOUT_DEFS['sidebar-1'] = {
-  label: 'Main + 1 Sidebar',
-  hasPrimarySlot: true,
-  gridTemplateColumns: '2fr 1fr',
-  gridTemplateRows: '1fr 2fr 1fr',
-  ratio: 8 / 3,
-  placements: [
-    { col: '1', row: '1 / span 3' },  // primary: full left column
-    { col: '2', row: '2' },           // secondary: middle-right cell, vertically centred
-  ],
-};
-
 // ── Mixed Grid Layouts ──────────────────────────────────
-// Rows of unequal cell counts; the stage fills the available area (cells
-// are not guaranteed to be exactly 16:9 but the full viewport is used).
-function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
-function lcmTwo(a, b) { return (a * b) / gcd(a, b); }
-
+// Rows of unequal box counts. Every row is the full stage width, so rows with
+// fewer boxes are taller; resizeStage() sets the row heights to match.
 function makeMixedDef(label, rows) {
-  const totalCols = rows.reduce(lcmTwo);
-  const gridTemplateColumns = `repeat(${totalCols}, 1fr)`;
-  const gridTemplateRows    = rows.map(() => '1fr').join(' ');
   const placements = [];
   rows.forEach((n, rowIdx) => {
-    const span = totalCols / n;
+    const width = `(100% - ${n - 1} * var(--box-gap)) / ${n}`;
     for (let i = 0; i < n; i++) {
       placements.push({
-        col: `${i * span + 1} / span ${span}`,
+        col: '1',
         row: String(rowIdx + 1),
+        width:      `calc(${width})`,
+        marginLeft: `calc(${i} * (${width} + var(--box-gap)))`,
       });
     }
   });
-  return { label, hasPrimarySlot: false, fillArea: true, gridTemplateColumns, gridTemplateRows, placements };
+  return { label, hasPrimarySlot: false, mixedRows: rows, gridTemplateColumns: '100%', placements };
 }
 
 LAYOUT_DEFS['mixed-5']  = makeMixedDef('Mixed Grid 2+3',   [2, 3]);
@@ -147,40 +74,22 @@ LAYOUT_DEFS['mixed-11'] = makeMixedDef('Mixed Grid 4+4+3', [4, 4, 3]);
 LAYOUT_DEFS['mixed-13'] = makeMixedDef('Mixed Grid 4+5+4', [4, 5, 4]);
 LAYOUT_DEFS['mixed-14'] = makeMixedDef('Mixed Grid 5+5+4', [5, 5, 4]);
 
-// ── 2-box stacked: large primary on top, small secondary on bottom ──────────
-// A 1-column grid can't keep both boxes 16:9 when they have different heights.
-// Solution: 3 columns (1fr 2fr 1fr).  Primary spans all 3 (full width).
-// Secondary occupies only the middle column (half width), making both 16:9.
-//
-// Geometry (ratio = 32/27):
-//   Primary   — cols 1-3 (full W),    row 1 (2H/3 tall) → W/(2H/3) = 3W/2H = 16/9 ✓
-//   Secondary — col 2   (W/2 wide),   row 2 (H/3 tall)  → (W/2)/(H/3) = 3W/2H = 16/9 ✓
-//   Empty cells — col 1 row 2 and col 3 row 2 (W/4 × H/3 each, dark background)
-LAYOUT_DEFS['main-top-1'] = {
-  label: 'Large Top + Small Bottom',
-  hasPrimarySlot: true,
-  gridTemplateColumns: '1fr 2fr 1fr',
-  gridTemplateRows: '2fr 1fr',
-  ratio: 32 / 27,
-  placements: [
-    { col: '1 / span 3', row: '1' },  // primary: full width
-    { col: '2',          row: '2' },  // secondary: center-bottom, 16:9
-  ],
-};
+// 2-box stacked: large primary on top, small secondary centred below it.
+LAYOUT_DEFS['main-top-1'] = makeSplitDef('Large Top + Small Bottom', 'y', 1);
 
 // Equal pyramid: primary centered on top, two secondaries filling the bottom.
 //
 // Uses 4 equal columns so each box spans exactly 2 of them → all three boxes
 // are the same width and (via aspect-ratio: 16/9) the same height.
-// '2fr' instead of '1fr' bypasses the isEqualGrid check in resizeStage so the
-// ratio path is used (ratio = 16/9 makes span-2 boxes exactly 16:9 at gap=0;
-// at gap>0 the discrepancy is always less than one gap width, so no overlap).
+// Each box also spans the gap between its two columns, so only one of the three
+// column gaps separates boxes (see `colGaps`).
 LAYOUT_DEFS['pyramid-3'] = {
   label: 'Equal',
   hasPrimarySlot: true,
-  gridTemplateColumns: '2fr 2fr 2fr 2fr',
+  gridTemplateColumns: '1fr 1fr 1fr 1fr',
   gridTemplateRows:    '1fr 1fr',
   ratio: 16 / 9,
+  colGaps: 1,
   placements: [
     { col: '2 / span 2', row: '1' },  // primary: center-top
     { col: '1 / span 2', row: '2' },  // secondary: bottom-left
@@ -209,168 +118,72 @@ const COUNT_LAYOUTS = {
 };
 
 // ── Split Layout Helpers ──────────────────────────────────
-// sidebar-1 and main-top-1 support a draggable split between the two panels.
-// The split ratio p (primary fraction, [SPLIT_MIN, SPLIT_MAX]) drives dynamic
-// grid template values so both boxes always remain exactly 16:9.
-//
-// sidebar-1  (left/right):
-//   cols = p fr  q fr
-//   rows = (2p-1) fr  2q fr  (2p-1) fr   ← centres the secondary vertically
-//   stage ratio = 16 / (9p)
-//
-// main-top-1 (top/bottom):
-//   rows = p fr  q fr
-//   cols = (2p-1) fr  2q fr  (2p-1) fr   ← centres the secondary horizontally
-//   stage ratio = 16p / 9
+// Main + N layouts have a draggable split between the primary box and the rest.
+// state.splitRatio is the primary's share of the space the boxes occupy along
+// the split axis, not counting gaps.
 
 const SPLIT_MIN = 0.55;
 const SPLIT_MAX = 0.90;
 
-// Returns the minimum valid split ratio for a given layout.
-// sidebar-1 and main-top-1 use a centering trick so any ratio ≥ SPLIT_MIN works.
-// sidebar-N (N>1) and bottom-N: secondary boxes only fit within their row/column
-// tracks when p ≥ nRows/(nRows+rightCols) — the layout's natural default split.
-// Allowing smaller p causes secondary boxes to overflow their cells and overlap.
-function getSplitMin(layoutId) {
-  if (layoutId === 'sidebar-1' || layoutId === 'main-top-1') return SPLIT_MIN;
-  if (layoutId.startsWith('sidebar-')) {
-    const n = parseInt(layoutId.slice(8));
-    let rightCols, nRows;
-    if (n <= 6)       { rightCols = 1; nRows = n; }
-    else if (n <= 14) { rightCols = 2; nRows = Math.ceil(n / 2); }
-    else              { rightCols = 3; nRows = Math.ceil(n / 3); }
-    return nRows / (nRows + rightCols);
-  }
-  if (layoutId.startsWith('bottom-')) {
-    const n = parseInt(layoutId.slice(7));
-    let bottomRows, nCols;
-    if (n <= 6)       { bottomRows = 1; nCols = n; }
-    else if (n <= 14) { bottomRows = 2; nCols = Math.ceil(n / 2); }
-    else              { bottomRows = 3; nCols = Math.ceil(n / 3); }
-    return nCols / (nCols + bottomRows);
-  }
-  return SPLIT_MIN;
-}
-
 function isSplitLayout(id) {
-  return id === 'main-top-1' || /^(sidebar|bottom)-\d+$/.test(id);
+  return !!LAYOUT_DEFS[id]?.split;
 }
 
-function getEffectiveDef(layoutId) {
-  const base = LAYOUT_DEFS[layoutId];
-  if (!base || !isSplitLayout(layoutId)) return base;
-  const p = Math.max(getSplitMin(layoutId), Math.min(SPLIT_MAX, state.splitRatio ?? 2 / 3));
-  const q = 1 - p;
+// Box sizes in px for a split layout that fits in effW × effH, with every box
+// exactly 16:9 and exactly `gap` between neighbours. "main" is the split axis
+// (x for sidebar, y for bottom) and "cross" the other one.
+function splitGeometry({ axis, lines, perLine }, ratio, effW, effH, gap) {
+  const k        = axis === 'x' ? 9 / 16 : 16 / 9;   // box cross size / main size
+  const effMain  = axis === 'x' ? effW : effH;
+  const effCross = axis === 'x' ? effH : effW;
+  const lineGaps = lines * gap;
+  const boxGaps  = (perLine - 1) * gap;
 
-  // sidebar-1 and main-top-1: centering trick — secondary box is smaller than the
-  // primary and padded so it stays exactly 16:9 at any split.
-  if (layoutId === 'sidebar-1') {
-    return {
-      ...base,
-      gridTemplateColumns: `${p}fr ${q}fr`,
-      gridTemplateRows:    `${2 * p - 1}fr ${2 * q}fr ${2 * p - 1}fr`,
-      ratio: 16 / (9 * p),
-    };
+  let primary   = Math.min(ratio * (effMain - lineGaps), effCross / k);
+  let secondary = primary * (1 - ratio) / (ratio * lines);
+
+  // The secondary boxes may not extend past the primary. If they would at this
+  // ratio, use the smallest split where they line up with its edges instead.
+  if (perLine * secondary * k + boxGaps > primary * k) {
+    primary = Math.min(
+      (effMain - lineGaps + lines * boxGaps / (perLine * k)) / (1 + lines / perLine),
+      effCross / k
+    );
+    secondary = (primary * k - boxGaps) / (perLine * k);
   }
-  if (layoutId === 'main-top-1') {
-    return {
-      ...base,
-      gridTemplateRows:    `${p}fr ${q}fr`,
-      gridTemplateColumns: `${2 * p - 1}fr ${2 * q}fr ${2 * p - 1}fr`,
-      ratio: 16 * p / 9,
-    };
-  }
+  primary   = Math.max(1, primary);
+  secondary = Math.max(1, secondary);
 
-  // sidebar-N (N>1): primary in the left column, secondary boxes stacked in
-  // rightCols columns on the right.  At the natural minimum split (p = pMin)
-  // the secondary rows exactly fill the stage height.  For p > pMin the
-  // secondary boxes would be shorter than their row tracks, so we insert equal
-  // padding rows above and below the group to keep them centred and close.
-  if (layoutId.startsWith('sidebar-')) {
-    const n = parseInt(layoutId.slice(8));
-    let rightCols, nRows;
-    if (n <= 6)       { rightCols = 1; nRows = n; }
-    else if (n <= 14) { rightCols = 2; nRows = Math.ceil(n / 2); }
-    else              { rightCols = 3; nRows = Math.ceil(n / 3); }
+  const main  = primary + lineGaps + lines * secondary;
+  const cross = primary * k;
+  return {
+    primary, secondary, main, cross,
+    secondaryCross: secondary * k,
+    pad:   Math.max(0, (cross - perLine * secondary * k - boxGaps) / 2),
+    ratio: primary / (primary + lines * secondary),
+  };
+}
 
-    const secColFr = q / rightCols;            // each right column width (fr)
-    const secRowH  = q / (p * rightCols);      // each secondary row height as fraction of H
-    const pad      = Math.max(0, (1 - nRows * secRowH) / 2);
+// Gaps are explicit tracks (the stage's own gap is 0 in split layouts), so the
+// primary can span the whole cross axis without growing by the gaps it covers.
+function splitTracks({ axis, lines, perLine }, geo, gap) {
+  const px    = (sizes) => sizes.map((v) => `${v}px`).join(' ');
+  const main  = [geo.primary];
+  for (let i = 0; i < lines; i++) main.push(gap, geo.secondary);
+  const cross = [geo.pad];
+  for (let i = 0; i < perLine; i++) cross.push(...(i ? [gap] : []), geo.secondaryCross);
+  cross.push(geo.pad);
+  return axis === 'x'
+    ? { columns: px(main),  rows: px(cross) }
+    : { columns: px(cross), rows: px(main) };
+}
 
-    let gridTemplateRows, totalRows, secRowStart;
-    if (pad > 0) {
-      gridTemplateRows = [pad, ...Array(nRows).fill(secRowH), pad].map(v => `${v}fr`).join(' ');
-      totalRows    = nRows + 2;
-      secRowStart  = 2;
-    } else {
-      gridTemplateRows = Array(nRows).fill('1fr').join(' ');
-      totalRows    = nRows;
-      secRowStart  = 1;
-    }
-
-    const placements = [{ col: '1', row: `1 / span ${totalRows}` }];
-    for (let i = 0; i < n; i++) {
-      placements.push({
-        col: String(Math.floor(i / nRows) + 2),
-        row: String((i % nRows) + secRowStart),
-      });
-    }
-
-    return {
-      ...base,
-      gridTemplateColumns: `${p}fr ${Array(rightCols).fill(`${secColFr}fr`).join(' ')}`,
-      gridTemplateRows,
-      placements,
-      ratio: 16 / (9 * p),
-    };
-  }
-
-  // bottom-N: primary spans the top row, secondary boxes fill bottomRows rows
-  // below it.  At p = pMin the secondaries exactly fill the stage width.  For
-  // p > pMin the stage grows wider while the secondary row tracks shrink, so
-  // secondary boxes (aspect-ratio:16/9) would overflow downward.  We insert
-  // equal padding columns on each side to keep the secondary group centred and
-  // correctly sized at any split.
-  if (layoutId.startsWith('bottom-')) {
-    const n = parseInt(layoutId.slice(7));
-    let bottomRows, nCols;
-    if (n <= 6)       { bottomRows = 1; nCols = n; }
-    else if (n <= 14) { bottomRows = 2; nCols = Math.ceil(n / 2); }
-    else              { bottomRows = 3; nCols = Math.ceil(n / 3); }
-
-    const secRowFr = q / bottomRows;           // each secondary row height (fr)
-    const secColW  = q / (p * bottomRows);     // each secondary column width as fraction of W
-    const pad      = Math.max(0, (1 - nCols * secColW) / 2);
-
-    let gridTemplateColumns, totalCols, secColStart;
-    if (pad > 0) {
-      gridTemplateColumns = [pad, ...Array(nCols).fill(secColW), pad].map(v => `${v}fr`).join(' ');
-      totalCols   = nCols + 2;
-      secColStart = 2;
-    } else {
-      gridTemplateColumns = Array(nCols).fill('1fr').join(' ');
-      totalCols   = nCols;
-      secColStart = 1;
-    }
-
-    const placements = [{ col: `1 / span ${totalCols}`, row: '1' }];
-    for (let i = 0; i < n; i++) {
-      placements.push({
-        col: String((i % nCols) + secColStart),
-        row: String(Math.floor(i / nCols) + 2),
-      });
-    }
-
-    return {
-      ...base,
-      gridTemplateColumns,
-      gridTemplateRows: `${p}fr ${Array(bottomRows).fill(`${secRowFr}fr`).join(' ')}`,
-      placements,
-      ratio: 16 * p / 9,
-    };
-  }
-
-  return base;
+// Grid placement of state.boxes[i] within the tracks above (0 = primary).
+// Sidebars fill column by column, bottom layouts row by row.
+function splitPlacement({ axis, perLine }, i) {
+  const main  = i === 0 ? '1'      : String(2 * Math.floor((i - 1) / perLine) + 3);
+  const cross = i === 0 ? '1 / -1' : String(2 * ((i - 1) % perLine) + 2);
+  return axis === 'x' ? { col: main, row: cross } : { col: cross, row: main };
 }
 
 // Default layout applied when a box count is first reached (per spec table).
@@ -414,8 +227,14 @@ function buildSessionData(bounds) {
   };
 }
 
+// False until the user answers the restore prompt (or there is nothing to
+// restore). Until then `state` holds placeholder defaults, and saving them
+// would overwrite the session the user is being asked about.
+let sessionStarted = false;
+
 // Async autosave — used for all triggers except app quit.
 async function saveSession() {
+  if (!sessionStarted) return;
   try {
     const bounds = await window.api.getWindowBounds();
     await window.api.saveSession(buildSessionData(bounds));
@@ -434,6 +253,7 @@ function scheduleUrlSave() {
 // ── Startup ───────────────────────────────────────────────
 
 function startFresh() {
+  sessionStarted = true;
   renderGrid();
   requestAnimationFrame(resizeStage);
 }
@@ -444,6 +264,7 @@ function startWithSession(data) {
     return;
   }
 
+  sessionStarted = true;
   state.boxes           = data.boxes.map((b) => ({ id: b.id, url: b.url || 'https://www.youtube.com', audioOverride: !!b.audioOverride }));
   state.highlightedBoxId = data.highlightedBoxId ?? state.boxes[0].id;
   state.layout          = LAYOUT_DEFS[data.layout] ? data.layout : DEFAULT_LAYOUT_FOR_COUNT[state.boxes.length];
@@ -708,12 +529,6 @@ const state = {
   splitRatio: 2 / 3,
 };
 
-// Clean UA: strip Electron and app identifiers defensively, in case the
-// session-level override in main.js hasn't propagated to navigator.userAgent yet.
-const WEBVIEW_UA = navigator.userAgent
-  .replace(/\s*WatchWall\/\S+/, '')
-  .replace(/\s*Electron\/\S+/, '');
-
 // Webview DOM nodes keyed by box ID — stored separately from state
 // so they can be reparented without being destroyed.
 const webviewMap = new Map(); // Map<boxId, HTMLWebViewElement>
@@ -728,11 +543,16 @@ const webviewScaleUpdaters = new Set();
 // The slider min/max matches the index range (0–6).
 const VIEWPORT_NOTCHES = [0, 480, 768, 1024, 1280, 1440, 1920];
 
+// Smallest page width Auto will give a site; narrower boxes scale it down.
+// Sites have minimum sizes: YouTube's player is never shorter than 240 px, so in
+// a smaller page the video is centred partly outside the box.
+const MIN_AUTO_VIEWPORT = 480;
+
 // ── Stage Sizing ──────────────────────────────────────────
 const MENU_BAR_HEIGHT = 0; // top bar removed; grid-area fills the full window
 
-function resizeStage() {
-  const def = getEffectiveDef(state.layout);
+// Space available to the stage, and the gap settings that apply inside it.
+function stageMetrics() {
   // Subtract any padding reserved for a pinned menu bar so the stage never
   // slides underneath it.  getComputedStyle reads back whatever was set by
   // applyMenuSettings() (or 0 when unpinned).
@@ -741,63 +561,67 @@ function resizeStage() {
                  || window.innerWidth;
   const availH = (gridArea.clientHeight - parseFloat(cs.paddingTop)   - parseFloat(cs.paddingBottom))
                  || (window.innerHeight - MENU_BAR_HEIGHT);
-  if (!availW || !availH) return;
 
   // Outer-gap padding lives inside #grid-stage (box-sizing: border-box), so
   // it reduces the space available to the grid cells.  Read directly from prefs
   // (same source of truth as the CSS variable) to avoid any computed-style
   // timing issues.  Padding is added back to get the total stage size.
-  const outerGapPx = prefs.boxOuterGap ? Math.max(0, Math.min(20, prefs.boxGap)) : 0;
-  const padW = outerGapPx * 2;
-  const padH = outerGapPx * 2;
+  const gap      = Math.max(0, Math.min(20, prefs.boxGap));
+  const outerGap = prefs.boxOuterGap ? gap : 0;
+  return { availW, availH, gap, outerGap };
+}
 
-  if (def.fillArea) {
-    // Mixed grids fill the entire available area; cells won't all be 16:9
-    // but the full viewport is used.
-    gridStage.style.width  = `${availW}px`;
-    gridStage.style.height = `${availH}px`;
+function resizeStage() {
+  const def = LAYOUT_DEFS[state.layout];
+  const { availW, availH, gap, outerGap } = stageMetrics();
+  if (!availW || !availH) return;
+  const padW = outerGap * 2;
+  const padH = outerGap * 2;
+
+  gridStage.style.gap = def.split ? '0px' : '';   // '' = --box-gap
+
+  if (def.mixedRows) {
+    // A row of n boxes has height 9/16 · (W − (n−1)·gap) / n. Use the widest
+    // stage whose rows, plus the gaps between them, fit the available height.
+    const rows      = def.mixedRows;
+    const rowHeight = (n, w) => (9 / 16) * (w - (n - 1) * gap) / n;
+    const rowGaps   = (rows.length - 1) * gap;
+    const perPx     = rows.reduce((sum, n) => sum + 9 / (16 * n), 0);
+    const atZero    = rows.reduce((sum, n) => sum + rowHeight(n, 0), 0);
+    const Wc = Math.min(availW - padW, (availH - padH - rowGaps - atZero) / perPx);
+    const heights = rows.map((n) => Math.max(1, rowHeight(n, Wc)));
+    gridStage.style.gridTemplateRows = heights.map((h) => `${h}px`).join(' ');
+    gridStage.style.width  = `${Wc + padW}px`;
+    gridStage.style.height = `${heights.reduce((a, b) => a + b, 0) + rowGaps + padH}px`;
+  } else if (def.split) {
+    const geo    = splitGeometry(def.split, state.splitRatio, availW - padW, availH - padH, gap);
+    const tracks = splitTracks(def.split, geo, gap);
+    const isX    = def.split.axis === 'x';
+    gridStage.style.gridTemplateColumns = tracks.columns;
+    gridStage.style.gridTemplateRows    = tracks.rows;
+    gridStage.style.width  = `${(isX ? geo.main : geo.cross) + padW}px`;
+    gridStage.style.height = `${(isX ? geo.cross : geo.main) + padH}px`;
   } else {
-    const gap      = Math.max(0, Math.min(20, prefs.boxGap));
     const colParts = (def.gridTemplateColumns || '1fr').trim().split(/\s+/);
     const rowParts = (def.gridTemplateRows    || '1fr').trim().split(/\s+/);
     const cols     = colParts.length;
     const rows     = rowParts.length;
-    const gapH     = (cols - 1) * gap;   // total px consumed by column gaps
+    const gapH     = (def.colGaps ?? cols - 1) * gap;   // total px consumed by column gaps
     const gapV     = (rows - 1) * gap;   // total px consumed by row gaps
 
     // Effective area available to cell content (excludes outer padding).
     const effW = availW - padW;
     const effH = availH - padH;
 
-    const isEqualGrid = [...colParts, ...rowParts].every(v => v === '1fr');
-    let Wc, Hc;
+    // The ratio is defined over the net cell area:
+    //   ratio = (Wc − gapH) / (Hc − gapV)
+    // so we solve for the largest (Wc, Hc) pair that fits effW × effH.
+    const { ratio } = def;
+    const Hc = Math.min(effH, (effW - gapH) / ratio + gapV);
+    const Wc = ratio * (Hc - gapV) + gapH;
 
-    if (isEqualGrid) {
-      // Equal grids: every cell must be exactly 16k × 9k pixels (perfect 16:9
-      // with zero rounding error).  Find the largest integer k such that all
-      // cells plus their gaps still fit inside the available area, then size
-      // the stage to exactly that.  The gap is unchanged; the stage letterboxes
-      // by at most 15 px horizontally and 8 px vertically — imperceptible.
-      const k = Math.max(1, Math.min(
-        Math.floor((effW - gapH) / (16 * cols)),
-        Math.floor((effH - gapV) / (9  * rows))
-      ));
-      Wc = 16 * cols * k + gapH;
-      Hc = 9  * rows * k + gapV;
-    } else {
-      // Non-equal grids (sidebar, main-top…): use the layout's declared ratio.
-      // The ratio is defined over the net cell area:
-      //   ratio = (Wc − gapH) / (Hc − gapV)
-      // so we solve for the largest (Wc, Hc) pair that fits effW × effH.
-      const { ratio } = def;
-      const Hc_byH = effH;
-      const Hc_byW = (effW - gapH) / ratio + gapV;
-      Hc = Math.min(Hc_byH, Hc_byW);
-      Wc = ratio * (Hc - gapV) + gapH;
-    }
-
-    gridStage.style.width  = `${Math.floor(Wc + padW)}px`;
-    gridStage.style.height = `${Math.floor(Hc + padH)}px`;
+    gridStage.style.width  = `${Wc + padW}px`;
+    gridStage.style.height = `${Hc + padH}px`;
   }
 
   updateSplitDivider();
@@ -806,33 +630,41 @@ function resizeStage() {
 new ResizeObserver(resizeStage).observe(gridArea);
 
 // ── Split Divider ─────────────────────────────────────────
-// Positions the draggable divider element for sidebar-1 / main-top-1 layouts.
-// Called at the end of resizeStage() so pixel dimensions are always current.
+// Centres the draggable divider in the gap after the primary box.
+// Called at the end of resizeStage() so it always matches the current sizes.
 function updateSplitDivider() {
   const divider = document.getElementById('split-divider');
   if (!divider) return;
 
-  if (!isSplitLayout(state.layout)) {
+  const { split } = LAYOUT_DEFS[state.layout];
+  if (!split) {
     divider.className = '';
     return;
   }
 
-  const p          = Math.max(getSplitMin(state.layout), Math.min(SPLIT_MAX, state.splitRatio));
-  const outerGapPx = prefs.boxOuterGap ? Math.max(0, Math.min(20, prefs.boxGap)) : 0;
+  const { availW, availH, gap, outerGap } = stageMetrics();
+  const geo = splitGeometry(split, state.splitRatio, availW - 2 * outerGap, availH - 2 * outerGap, gap);
+  const pos = `${outerGap + geo.primary + gap / 2}px`;
+  const isX = split.axis === 'x';
+  divider.className  = isX ? 'split-divider--vertical' : 'split-divider--horizontal';
+  divider.style.left = isX ? pos : '';
+  divider.style.top  = isX ? '' : pos;
+}
 
-  if (state.layout.startsWith('sidebar-')) {
-    const stageW   = parseInt(gridStage.style.width)  || gridStage.offsetWidth;
-    const contentW = stageW - 2 * outerGapPx;
-    divider.className  = 'split-divider--vertical';
-    divider.style.left = (outerGapPx + p * contentW) + 'px';
-    divider.style.top  = '';
-  } else {
-    const stageH   = parseInt(gridStage.style.height) || gridStage.offsetHeight;
-    const contentH = stageH - 2 * outerGapPx;
-    divider.className  = 'split-divider--horizontal';
-    divider.style.top  = (outerGapPx + p * contentH) + 'px';
-    divider.style.left = '';
+// Returns the split ratio that puts the divider at `offset` px from the centre
+// of the available area. The stage is centred there and changes size with the
+// ratio; the divider's offset only ever grows with it, so bisect.
+function splitRatioAt(split, offset) {
+  const { availW, availH, gap, outerGap } = stageMetrics();
+  const at = (ratio) =>
+    splitGeometry(split, ratio, availW - 2 * outerGap, availH - 2 * outerGap, gap);
+  let lo = SPLIT_MIN, hi = SPLIT_MAX;
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2;
+    const geo = at(mid);
+    if (geo.primary + gap / 2 - geo.main / 2 < offset) lo = mid; else hi = mid;
   }
+  return Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, at((lo + hi) / 2).ratio));
 }
 
 // Wires up the drag-to-resize interaction on the split divider.
@@ -842,22 +674,27 @@ function initSplitDivider() {
   const capture = document.getElementById('split-drag-capture');
   if (!divider) return;
 
-  let dragging   = false;
-  let dragLayout = null;
+  let dragging  = false;
+  let dragSplit = null;
+  let grabDelta = 0;   // pointer position relative to the divider's centre
 
-  const startDrag = (layout) => {
-    dragging   = true;
-    dragLayout = layout;
+  const startDrag = (e) => {
+    dragging  = true;
+    dragSplit = LAYOUT_DEFS[state.layout].split;
+    const isX  = dragSplit.axis === 'x';
+    const rect = divider.getBoundingClientRect();
+    grabDelta  = isX ? e.clientX - (rect.left + rect.width / 2)
+                     : e.clientY - (rect.top + rect.height / 2);
     divider.classList.add('dragging');
-    const cur = layout.startsWith('sidebar-') ? 'col-resize' : 'row-resize';
+    const cur = isX ? 'col-resize' : 'row-resize';
     document.body.style.cursor = cur;
     if (capture) { capture.style.cursor = cur; capture.classList.add('active'); }
   };
 
   const endDrag = () => {
     if (!dragging) return;
-    dragging   = false;
-    dragLayout = null;
+    dragging  = false;
+    dragSplit = null;
     divider.classList.remove('dragging');
     document.body.style.cursor = '';
     if (capture) { capture.style.cursor = ''; capture.classList.remove('active'); }
@@ -868,28 +705,20 @@ function initSplitDivider() {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    startDrag(state.layout);
+    startDrag(e);
   });
 
   document.addEventListener('mousemove', (e) => {
     if (!dragging) return;
 
-    const stageRect  = gridStage.getBoundingClientRect();
-    const outerGapPx = prefs.boxOuterGap ? Math.max(0, Math.min(20, prefs.boxGap)) : 0;
-
-    let newRatio;
-    if (dragLayout.startsWith('sidebar-')) {
-      const contentW = stageRect.width  - 2 * outerGapPx;
-      newRatio = (e.clientX - (stageRect.left + outerGapPx)) / contentW;
-    } else {
-      const contentH = stageRect.height - 2 * outerGapPx;
-      newRatio = (e.clientY - (stageRect.top  + outerGapPx)) / contentH;
-    }
-
-    newRatio = Math.max(getSplitMin(dragLayout), Math.min(SPLIT_MAX, newRatio));
+    // The stage is centred in the grid area, so its centre doesn't move.
+    const rect     = gridStage.getBoundingClientRect();
+    const offset   = dragSplit.axis === 'x'
+      ? e.clientX - grabDelta - (rect.left + rect.width / 2)
+      : e.clientY - grabDelta - (rect.top + rect.height / 2);
+    const newRatio = splitRatioAt(dragSplit, offset);
     if (Math.abs(newRatio - state.splitRatio) > 0.0005) {
       state.splitRatio = newRatio;
-      applyGridLayout();
       resizeStage();
     }
   });
@@ -902,27 +731,33 @@ function initSplitDivider() {
 // DOM nodes are NEVER moved — only CSS properties change — so webviews
 // never reload, lose fullscreen, or flash when the layout changes.
 function applyGridLayout() {
-  const def = getEffectiveDef(state.layout);
+  const def = LAYOUT_DEFS[state.layout];
 
-  gridStage.style.gridTemplateColumns = def.gridTemplateColumns;
-  gridStage.style.gridTemplateRows    = def.gridTemplateRows;
+  // resizeStage() sets the tracks that depend on the stage size: both axes for
+  // split layouts, rows for mixed grids.
+  if (def.gridTemplateColumns) gridStage.style.gridTemplateColumns = def.gridTemplateColumns;
+  if (def.gridTemplateRows)    gridStage.style.gridTemplateRows    = def.gridTemplateRows;
 
-  if (def.placements) {
+  if (def.split || def.placements) {
     // Assign explicit grid positions based on current state.boxes order.
     // Sidebar/bottom: placements[0] = primary cell, placements[i>0] = secondary.
     // Mixed grids: placements cover every cell in row-by-row order.
     state.boxes.forEach((box, i) => {
       const el = gridStage.querySelector(`.box[data-box-id="${box.id}"]`);
       if (!el) return;
-      const p = def.placements[i];
+      const p = def.split ? splitPlacement(def.split, i) : def.placements[i];
       el.style.gridColumn = p ? p.col : '';
       el.style.gridRow    = p ? p.row : '';
+      el.style.width      = p?.width ?? '';
+      el.style.marginLeft = p?.marginLeft ?? '';
     });
   } else {
     // Equal grids: clear explicit placement so auto-placement (DOM order) applies.
     gridStage.querySelectorAll('.box').forEach((el) => {
       el.style.gridColumn = '';
       el.style.gridRow    = '';
+      el.style.width      = '';
+      el.style.marginLeft = '';
     });
   }
 }
@@ -956,7 +791,7 @@ function setLayout(layoutId) {
 // If the current layout has a primary slot, swap state.boxes[0] with
 // the highlighted box so it occupies the primary position.
 function ensurePrimarySlot() {
-  const def = getEffectiveDef(state.layout);
+  const def = LAYOUT_DEFS[state.layout];
   if (!def.hasPrimarySlot) return;
   const idx = state.boxes.findIndex((b) => b.id === state.highlightedBoxId);
   if (idx > 0) {
@@ -983,6 +818,37 @@ const FULLSCREEN_OVERRIDE = `(function() {
     });
   }
 
+  // YouTube puts an open live chat beside the video in fullscreen, and its
+  // close button is inside the chat iframe, so it can't be closed until that
+  // has loaded. Collapse the panel ourselves, once per fullscreen (per video),
+  // so the user can still open chat afterwards; exit() puts it back.
+  let chatHandled = null, chatCollapsedByUs = false;
+  function setChatCollapsed(chat, collapsed) {
+    if (chat.hasAttribute('collapsed') === collapsed) return;
+    // YouTube's own toggle also marks chat as hidden by the user; without that,
+    // YouTube reopens it when fullscreen starts.
+    const ctrl = chat.polymerController || chat;
+    if (typeof ctrl.onShowHideChat === 'function') ctrl.onShowHideChat();
+    else ctrl.collapsed = collapsed;
+  }
+  function collapseChat() {
+    const chat = document.querySelector('ytd-live-chat-frame#chat');
+    if (!chat || chat === chatHandled) return;
+    chatHandled = chat;
+    if (!chat.hasAttribute('collapsed')) {
+      setChatCollapsed(chat, true);
+      chatCollapsedByUs = true;
+    }
+  }
+  function restoreChat() {
+    if (chatCollapsedByUs && chatHandled) setChatCollapsed(chatHandled, false);
+    chatHandled = null;
+    chatCollapsedByUs = false;
+  }
+  document.addEventListener('yt-navigate-finish', function() {
+    if (fakeEl) { chatHandled = null; collapseChat(); }
+  });
+
   function enter(el) {
     if (fakeEl === el) return;
     if (fakeEl) exit();
@@ -997,9 +863,10 @@ const FULLSCREEN_OVERRIDE = `(function() {
     // hideChatNow() covers elements already in the DOM; the MutationObserver
     // catches any YouTube adds lazily after the fullscreenchange event fires.
     hideChatNow();
+    collapseChat();
     if (!window.__mvChatObs) {
       window.__mvChatObs = new MutationObserver(function() {
-        if (fakeEl) hideChatNow();
+        if (fakeEl) { hideChatNow(); collapseChat(); }
       });
     }
     window.__mvChatObs.observe(document.documentElement, { childList: true, subtree: true });
@@ -1017,6 +884,7 @@ const FULLSCREEN_OVERRIDE = `(function() {
 
     // Stop watching and restore chat visibility.
     if (window.__mvChatObs) { window.__mvChatObs.disconnect(); window.__mvChatObs = null; }
+    restoreChat();
     document.querySelectorAll('.ytp-chat-section').forEach(function(c) {
       c.style.removeProperty('display');
       c.style.removeProperty('width');
@@ -1068,7 +936,7 @@ function createBox(box) {
   wrapper.dataset.boxId = box.id;
 
   const wv = document.createElement('webview');
-  wv.useragent = WEBVIEW_UA;
+  // Don't set a user agent here: identity is chosen per site, see browser-identity.js.
   // The webview's preload, contextIsolation and sandbox settings are applied in
   // the main process via the 'will-attach-webview' handler (see main/main.js).
   wv.src = box.url;
@@ -1181,10 +1049,14 @@ function createBox(box) {
   // Scale the webview to match prefs.boxViewportWidth.
   //   > 0  → fixed virtual viewport (e.g. 1920 px); scale down to fit the box
   //   === 0 → Auto: webview fills the box exactly (no scaling; site sees the
-  //            real box dimensions, may render mobile/compact layouts)
+  //            real box dimensions, may render mobile/compact layouts), except
+  //            in boxes narrower than MIN_AUTO_VIEWPORT, which scale down
   // ResizeObserver fires once on mount and again on every box resize.
   const updateWebviewScale = () => {
-    const vw = prefs.boxViewportWidth;
+    let vw = prefs.boxViewportWidth;
+    if (vw === 0 && wrapper.clientWidth > 0 && wrapper.clientWidth < MIN_AUTO_VIEWPORT) {
+      vw = MIN_AUTO_VIEWPORT;
+    }
     if (vw > 0) {
       const vh = Math.round(vw * 9 / 16);
       const s  = wrapper.clientWidth / vw;
@@ -1323,7 +1195,7 @@ function highlightBox(id) {
   if (state.highlightedBoxId === id) return;
   state.highlightedBoxId = id;
 
-  const def = getEffectiveDef(state.layout);
+  const def = LAYOUT_DEFS[state.layout];
   if (def.hasPrimarySlot && state.boxes[0].id !== id) {
     const idx = state.boxes.findIndex((b) => b.id === id);
     if (idx > 0) {
@@ -1699,8 +1571,12 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    // The restore prompt needs an explicit answer: dismissing it would leave an
+    // empty window, and box hotkeys have nothing to act on yet.
+    if (!sessionStarted) return;
+
     // Escape closes any open popup or dialog.
-    if (e.key === 'Escape') { closeUrlPopup(); hideRestoreDialog(); closeSettings(); closeNewBoxPicker(); return; }
+    if (e.key === 'Escape') { closeUrlPopup(); closeSettings(); closeNewBoxPicker(); return; }
 
     if (document.activeElement?.tagName === 'WEBVIEW') return;
 
@@ -1728,10 +1604,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // ── Save on quit (synchronous so it completes before the process exits) ──
   window.api.onBeforeQuit(() => {
     try {
-      const bounds = window.api.getWindowBoundsSync();
-      window.api.saveSessionSync(buildSessionData(bounds));
+      if (sessionStarted) {
+        const bounds = window.api.getWindowBoundsSync();
+        window.api.saveSessionSync(buildSessionData(bounds));
+      }
     } catch (e) {
       console.error('[session] quit-save failed:', e);
+    } finally {
+      window.api.quitReady();
     }
   });
 

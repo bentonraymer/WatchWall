@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('api', {
   getWindowBoundsSync: () => ipcRenderer.sendSync('window:get-bounds-sync'),
   saveSessionSync:     (data) => ipcRenderer.sendSync('session:save-sync', data),
 
+  // Tells main the quit-time save is done and the window can close.
+  quitReady: () => ipcRenderer.send('app:quit-ready'),
+
   // Restore window size / fullscreen on session load.
   restoreWindowBounds: (bounds) => ipcRenderer.invoke('window:restore-bounds', bounds),
 

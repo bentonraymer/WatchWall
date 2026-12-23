@@ -18,6 +18,13 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
+    # Free castLabs EVS account, used to VMP-sign macOS/Windows builds so DRM
+    # sites play in them. Without these secrets the build still runs, unsigned.
+    env:
+      EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+      EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
+      EVS_NO_ASK: 1
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,6 +37,18 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Setup Python (EVS signing)
+        if: runner.os != 'Linux' && env.EVS_ACCOUNT_NAME != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Log in to EVS
+        if: runner.os != 'Linux' && env.EVS_ACCOUNT_NAME != ''
+        run: |
+          python -m pip install --upgrade castlabs-evs
+          python -m castlabs_evs.account reauth
 
       - name: Build (macOS)
         if: matrix.os == 'macos-latest'
